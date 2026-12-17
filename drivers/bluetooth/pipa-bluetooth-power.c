@@ -101,7 +101,7 @@ static struct bluetooth_power_platform_data *bt_power_pdata;
 static struct platform_device *btpdev;
 static bool previous;
 static int pwr_state;
-struct class *bt_class;
+static struct class *bt_class;
 static int bt_major;
 static int soc_id;
 
@@ -409,9 +409,10 @@ static int bt_configure_gpios(int on)
 		msleep(50);
 		/*  Check  if  SW_CTRL  is  asserted  */
 		if  (bt_sw_ctrl_gpio  >=  0)  {
-			rc  =  gpio_direction_input(bt_sw_ctrl_gpio);
-			if  (rc)  {
-				BT_PWR_ERR("SWCTRL Dir Set Problem:%d\n", rc);
+			int sw_rc = gpio_direction_input(bt_sw_ctrl_gpio);
+
+			if  (sw_rc)  {
+				BT_PWR_ERR("SWCTRL Dir Set Problem:%d\n", sw_rc);
 			}  else  if  (!gpio_get_value(bt_sw_ctrl_gpio))  {
 				/*  Assert  debug  GPIO, if available  as
 				 * SW_CTRL  is  not  asserted
@@ -824,11 +825,17 @@ static int bt_dt_parse_vreg_info(struct device *dev,
 		/* Parse current-level from each node */
 		snprintf(prop_name, MAX_PROP_SIZE,
 				"%s-current-level", vreg_name);
-		ret = of_property_read_u32(np, prop_name, &vreg->load_uA);
-		if (ret < 0) {
-			BT_PWR_DBG("%s property is not valid\n", prop_name);
-			vreg->load_uA = -1;
-			ret = 0;
+		{
+			u32 load_uA = 0;
+
+			ret = of_property_read_u32(np, prop_name, &load_uA);
+			if (ret < 0) {
+				BT_PWR_DBG("%s property is not valid\n", prop_name);
+				vreg->load_uA = -1;
+				ret = 0;
+			} else {
+				vreg->load_uA = (int)load_uA;
+			}
 		}
 
 		*vreg_data = vreg;
@@ -903,22 +910,30 @@ static int bt_power_populate_dt_pinfo(struct platform_device *pdev)
 		bt_power_pdata->bt_gpio_sys_rst =
 			of_get_named_gpio(pdev->dev.of_node,
 						"qca,bt-reset-gpio", 0);
+		if (bt_power_pdata->bt_gpio_sys_rst == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
 		if (bt_power_pdata->bt_gpio_sys_rst < 0)
 			BT_PWR_INFO("bt-reset-gpio not provided in devicetree");
 
 		bt_power_pdata->wl_gpio_sys_rst =
 			of_get_named_gpio(pdev->dev.of_node,
 						"qca,wl-reset-gpio", 0);
+		if (bt_power_pdata->wl_gpio_sys_rst == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
 		if (bt_power_pdata->wl_gpio_sys_rst < 0)
 			BT_PWR_INFO("wl-reset-gpio not provided in devicetree");
 
 		bt_power_pdata->bt_gpio_sw_ctrl  =
 			of_get_named_gpio(pdev->dev.of_node,
 						"qca,bt-sw-ctrl-gpio",  0);
+		if (bt_power_pdata->bt_gpio_sw_ctrl == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
 
 		bt_power_pdata->bt_gpio_debug  =
 			of_get_named_gpio(pdev->dev.of_node,
 						"qca,bt-debug-gpio",  0);
+		if (bt_power_pdata->bt_gpio_debug == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
 
 		rc = bt_dt_parse_vreg_info(&pdev->dev,
 					&bt_power_pdata->bt_vdd_core,
@@ -1093,7 +1108,7 @@ int get_chipset_version(void)
 	return soc_id;
 }
 
-int bt_disable_asd(void)
+static int bt_disable_asd(void)
 {
 	int rc = 0;
 	if (bt_power_pdata->bt_vdd_asd) {
