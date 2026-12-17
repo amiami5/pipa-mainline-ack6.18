@@ -78,3 +78,9 @@ obj-y				+= amd-sbi/
 obj-$(CONFIG_MISC_RP1)		+= rp1/
 obj-$(CONFIG_PKVM_SMC_FILTER)	+= pkvm-smc/
 obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
+
+obj-$(CONFIG_QSEECOM)		+= qseecom/
+
+obj-$(CONFIG_PIPA_WLAN_CTRL) += pipa_wlan_ctrl.o
+
+obj-$(CONFIG_PIPA_MILLET) += pipa_millet/

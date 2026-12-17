@@ -27,6 +27,7 @@
 #include <ufs/unipro.h>
 #include "ufshcd-pltfrm.h"
 #include "ufs-qcom.h"
+#include "../core/pipa-crypto.h"
 
 #define MCQ_QCFGPTR_MASK	GENMASK(7, 0)
 #define MCQ_QCFGPTR_UNIT	0x200
@@ -56,6 +57,10 @@ enum {
 	TSTBUS_UNIPRO,
 	TSTBUS_MAX,
 };
+
+static bool pipa_retain_phy;
+module_param(pipa_retain_phy, bool, 0600);
+MODULE_PARM_DESC(pipa_retain_phy, "Diagnostic pipa PHY retention across clock suspend");
 
 #define QCOM_UFS_MAX_GEAR 5
 #define QCOM_UFS_MAX_LANE 2
@@ -198,6 +203,8 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 	profile->ll_ops = ufs_qcom_crypto_ops;
 	profile->max_dun_bytes_supported = 8;
 	profile->key_types_supported = qcom_ice_get_supported_key_type(ice);
+	if (of_machine_is_compatible("xiaomi,pipa"))
+		profile->key_types_supported |= BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
 	profile->dev = dev;
 
 	/*
@@ -223,8 +230,23 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 
 static inline int ufs_qcom_ice_resume(struct ufs_qcom_host *host)
 {
-	if (host->hba->caps & UFSHCD_CAP_CRYPTO)
-		return qcom_ice_resume(host->ice);
+	struct ufs_hba *hba = host->hba;
+	int ret;
+
+	if (!(hba->caps & UFSHCD_CAP_CRYPTO))
+		return 0;
+
+	ret = qcom_ice_resume(host->ice);
+	if (ret)
+		return ret;
+
+	/*
+	 * Pipa's legacy wrapped-key slots are lost across system sleep.
+	 * Restore them before resuming encrypted I/O, not via a fatal-error
+	 * reset triggered by the first request after wakeup.
+	 */
+	if (of_machine_is_compatible("xiaomi,pipa"))
+		blk_crypto_reprogram_all_keys(&hba->crypto_profile);
 
 	return 0;
 }
@@ -245,6 +267,9 @@ static int ufs_qcom_ice_keyslot_program(struct blk_crypto_profile *profile,
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	int err;
 
+	if (of_machine_is_compatible("xiaomi,pipa") &&
+	    key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+		return pipa_ice_program_wrapped(hba, key, slot);
 	ufshcd_hold(hba);
 	err = qcom_ice_program_key(host->ice, slot, key);
 	ufshcd_release(hba);
@@ -259,6 +284,9 @@ static int ufs_qcom_ice_keyslot_evict(struct blk_crypto_profile *profile,
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	int err;
 
+	if (of_machine_is_compatible("xiaomi,pipa") &&
+	    key && key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+		return pipa_ice_evict_wrapped(hba, slot);
 	ufshcd_hold(hba);
 	err = qcom_ice_evict_key(host->ice, slot);
 	ufshcd_release(hba);
@@ -272,6 +300,8 @@ static int ufs_qcom_ice_derive_sw_secret(struct blk_crypto_profile *profile,
 	struct ufs_hba *hba = ufs_hba_from_crypto_profile(profile);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
+	if (of_machine_is_compatible("xiaomi,pipa"))
+		return pipa_ice_derive_secret(profile, eph_key, eph_key_size, sw_secret);
 	return qcom_ice_derive_sw_secret(host->ice, eph_key, eph_key_size,
 					 sw_secret);
 }
@@ -537,6 +567,13 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 		goto out_disable_phy;
 	}
 
+	ret = phy_calibrate(phy);
+	if (ret) {
+		dev_err(hba->dev, "Failed to calibrate PHY: %d\n", ret);
+		phy_power_off(phy);
+		goto out_disable_phy;
+	}
+
 	ufs_qcom_select_unipro_mode(host);
 
 	return 0;
@@ -731,6 +768,7 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	enum ufs_notify_change_status status)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	bool disable_lpm = device_property_read_bool(hba->dev, "qcom,disable-lpm");
 
 	if (status == PRE_CHANGE)
 		return 0;
@@ -740,6 +778,9 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 
 
 	/* reset the connected UFS device during power down */
+
+	if (disable_lpm)
+		hba->quirks |= UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8;
 	if (ufs_qcom_is_link_off(hba) && host->device_reset) {
 		ufs_qcom_device_reset_ctrl(hba, true);
 		/*
@@ -1340,12 +1381,17 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
-	hba->caps |= UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_HIBERN8_WITH_CLK_GATING;
-	hba->caps |= UFSHCD_CAP_CLK_SCALING | UFSHCD_CAP_WB_WITH_CLK_SCALING;
+	bool disable_lpm = device_property_read_bool(hba->dev, "qcom,disable-lpm");
+
+	if (!disable_lpm) {
+		hba->caps |= UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_HIBERN8_WITH_CLK_GATING;
+		hba->caps |= UFSHCD_CAP_CLK_SCALING | UFSHCD_CAP_WB_WITH_CLK_SCALING;
+		hba->caps |= UFSHCD_CAP_AGGR_POWER_COLLAPSE;
+		hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
+	}
+
 	hba->caps |= UFSHCD_CAP_AUTO_BKOPS_SUSPEND;
 	hba->caps |= UFSHCD_CAP_WB_EN;
-	hba->caps |= UFSHCD_CAP_AGGR_POWER_COLLAPSE;
-	hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
 
 	if (host->hw_ver.major >= 0x7)
 		hba->caps |= UFSHCD_CAP_TX_EQUALIZATION;
@@ -1401,6 +1447,14 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				ufs_qcom_dev_ref_clk_ctrl(host, false);
 			}
 
+			if (pipa_retain_phy &&
+			    of_machine_is_compatible("xiaomi,pipa") &&
+			    !ufshcd_is_link_off(hba)) {
+				host->pipa_phy_retained = true;
+				dev_info(hba->dev, "pipa-pm: retaining PHY link=%d\n",
+					 hba->uic_link_state);
+				break;
+			}
 			err = phy_power_off(phy);
 			if (err) {
 				dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
@@ -1410,7 +1464,13 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 		break;
 	case POST_CHANGE:
 		if (on) {
-			err = phy_power_on(phy);
+			if (host->pipa_phy_retained) {
+				host->pipa_phy_retained = false;
+				err = 0;
+				dev_info(hba->dev, "pipa-pm: reusing retained PHY\n");
+			} else {
+				err = phy_power_on(phy);
+			}
 			if (err) {
 				dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
 				return err;
@@ -1568,6 +1628,11 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	err = ufs_qcom_init_lane_clks(host);
 	if (err)
 		goto out_variant_clear;
+
+	if (device_property_read_bool(dev, "qcom,disable-lpm")) {
+		dev_info(dev, "disabling UFS low-power modes\n");
+		pm_runtime_forbid(dev);
+	}
 
 	ufs_qcom_set_caps(hba);
 	ufs_qcom_advertise_quirks(hba);

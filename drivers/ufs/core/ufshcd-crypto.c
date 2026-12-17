@@ -5,6 +5,7 @@
 
 #include <ufs/ufshcd.h>
 #include "ufshcd-crypto.h"
+#include "pipa-crypto.h"
 
 #undef CREATE_TRACE_POINTS
 #include <trace/hooks/ufshcd.h>
@@ -68,6 +69,9 @@ static int ufshcd_crypto_keyslot_program(struct blk_crypto_profile *profile,
 
 	if (WARN_ON(cap_idx < 0))
 		return -EOPNOTSUPP;
+	if (pipa_wrapped_crypto_enabled() &&
+	    key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+		return pipa_ice_program_wrapped(hba, key, slot);
 
 	cfg.data_unit_size = data_unit_mask;
 	cfg.crypto_cap_idx = cap_idx;
@@ -100,6 +104,10 @@ static int ufshcd_crypto_keyslot_evict(struct blk_crypto_profile *profile,
 	union ufs_crypto_cfg_entry cfg = {};
 
 	ufshcd_program_key(hba, &cfg, slot);
+	if (key && pipa_wrapped_crypto_enabled() &&
+	    key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+		return pipa_ice_evict_wrapped(hba, slot);
+
 	return 0;
 }
 
@@ -193,6 +201,11 @@ int ufshcd_hba_init_crypto_capabilities(struct ufs_hba *hba)
 	/* UFS only supports 8 bytes for any DUN */
 	hba->crypto_profile.max_dun_bytes_supported = 8;
 	hba->crypto_profile.key_types_supported = BLK_CRYPTO_KEY_TYPE_RAW;
+	if (pipa_wrapped_crypto_enabled()) {
+		hba->crypto_profile.ll_ops.derive_sw_secret = pipa_ice_derive_secret;
+		hba->crypto_profile.key_types_supported |= BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
+		dev_info(hba->dev, "pipa-ice: legacy wrapped-key profile enabled\n");
+	}
 	hba->crypto_profile.dev = hba->dev;
 
 	/*

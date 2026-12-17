@@ -218,6 +218,20 @@ static const struct io_pgtable_cfg *qcom_adreno_smmu_get_ttbr1_cfg(
 	return &pgtable->cfg;
 }
 
+static int qcom_adreno_smmu_get_context_bank(const void *cookie)
+{
+	const struct arm_smmu_domain *smmu_domain = cookie;
+
+	return smmu_domain->cfg.cbndx;
+}
+
+static int qcom_adreno_smmu_get_asid(const void *cookie)
+{
+	const struct arm_smmu_domain *smmu_domain = cookie;
+
+	return smmu_domain->cfg.asid;
+}
+
 /*
  * Local implementation to configure TTBR0 with the specified pagetable config.
  * The GPU driver will call this to enable TTBR0 when per-instance pagetables
@@ -357,6 +371,8 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 	priv = dev_get_drvdata(dev);
 	priv->cookie = smmu_domain;
 	priv->get_ttbr1_cfg = qcom_adreno_smmu_get_ttbr1_cfg;
+	priv->get_context_bank = qcom_adreno_smmu_get_context_bank;
+	priv->get_asid = qcom_adreno_smmu_get_asid;
 	priv->set_ttbr0_cfg = qcom_adreno_smmu_set_ttbr0_cfg;
 	priv->get_fault_info = qcom_adreno_smmu_get_fault_info;
 	priv->set_stall = qcom_adreno_smmu_set_stall;
@@ -376,6 +392,8 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,adreno" },
 	{ .compatible = "qcom,adreno-gmu" },
+	{ .compatible = "qcom,smmu-kgsl-cb" },
+	{ .compatible = "qcom,gpu-gmu" },
 	{ .compatible = "qcom,mdp4" },
 	{ .compatible = "qcom,mdss" },
 	{ .compatible = "qcom,qcm2290-mdss" },

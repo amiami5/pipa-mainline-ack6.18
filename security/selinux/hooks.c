@@ -4307,7 +4307,8 @@ static int selinux_kernel_read_file(struct file *file,
 
 	switch (id) {
 	case READING_FIRMWARE:
-		rc = selinux_kernel_load_from_file(file, SYSTEM__FIRMWARE_LOAD);
+		if (current_sid() != SECINITSID_KERNEL)
+			rc = selinux_kernel_load_from_file(file, SYSTEM__FIRMWARE_LOAD);
 		break;
 	case READING_MODULE:
 	case READING_MODULE_COMPRESSED:

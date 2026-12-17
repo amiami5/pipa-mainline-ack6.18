@@ -7,6 +7,7 @@
 #include <linux/device/class.h>
 #include <linux/err.h>
 #include <linux/kdev_t.h>
+#include <linux/of.h>
 #include <linux/spinlock.h>
 
 static struct android_uevent_opts *android_opts;
@@ -224,6 +225,15 @@ void android_device_destroy(struct android_uevent_opts *opts)
 	spin_unlock_irqrestore(&opts_lock, flags);
 }
 
+static void android_queue_uevent(struct android_uevent_opts *opts)
+{
+	/* Deliver pipa's USB state to userspace after the PM freezer thaws. */
+	if (of_machine_is_compatible("xiaomi,pipa"))
+		queue_work(system_freezable_wq, &opts->work);
+	else
+		schedule_work(&opts->work);
+}
+
 static void __android_set_connected(struct android_uevent_opts *opts,
 		bool connected)
 {
@@ -233,7 +243,7 @@ static void __android_set_connected(struct android_uevent_opts *opts,
 	// Don't send the uevent if connected state is not changed
 	if (opts->dev && opts->connected != connected) {
 		opts->connected = connected;
-		schedule_work(&opts->work);
+		android_queue_uevent(opts);
 	}
 	spin_unlock_irqrestore(&opts_lock, flags);
 }
@@ -247,7 +257,7 @@ static void __android_set_configured(struct android_uevent_opts *opts,
 	// Don't send the uevent if configure state is not changed
 	if (opts->dev && opts->configured != configured) {
 		opts->configured = configured;
-		schedule_work(&opts->work);
+		android_queue_uevent(opts);
 	}
 	spin_unlock_irqrestore(&opts_lock, flags);
 }

@@ -757,6 +757,7 @@ int qcom_pmic_typec_port_probe(struct platform_device *pdev,
 						irq_data);
 		if (ret)
 			return ret;
+		enable_irq_wake(irq);
 	}
 
 	tcpm->pmic_typec_port = pmic_typec_port;

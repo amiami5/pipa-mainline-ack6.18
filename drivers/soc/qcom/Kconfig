@@ -282,6 +282,29 @@ config QCOM_ICC_BWMON
 	  the fixed bandwidth votes from cpufreq (CPU nodes) thus achieve high
 	  memory throughput even with lower CPU frequencies.
 
+config PIPA_SMCINVOKE
+	bool "Pipa legacy secure object invocation interface"
+	depends on ARCH_QCOM && OF && QSEECOM && DMA_SHARED_BUFFER
+	help
+	  Provide the legacy secure object and callback ABI used by the pipa
+	  vendor feature enabler through the QSEECom SCM and QTEE bridge.
+
+config PIPA_SSR_COMPAT
+	tristate "Pipa legacy peripheral-manager remoteproc bridge"
+	depends on ARCH_QCOM && OF && REMOTEPROC
+	help
+	  Expose the legacy subsystem names, state and open/close power votes
+	  used by pipa's vendor peripheral manager using real remoteproc APIs.
+	  Probe is deferred until the remote processors have registered.
+
+config PIPA_RQ_STATS
+	tristate "Pipa vendor IRQ-balancer timer compatibility"
+	depends on ARCH_QCOM && SMP
+	help
+	  Provide the legacy rq-stats/def_timer_ms poll interface used by the
+	  pipa vendor IRQ balancer. A deferrable timer avoids waking an idle
+	  CPU only for IRQ balancing. No scheduler tuning is performed.
+
 config QCOM_INLINE_CRYPTO_ENGINE
 	tristate
 	select QCOM_SCM

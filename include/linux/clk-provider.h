@@ -281,6 +281,8 @@ struct clk_ops {
 	int		(*post_rate_change)(struct clk_hw *hw,
 					    unsigned long old_rate,
 					    unsigned long rate);
+	/* Downstream Qualcomm CBCR retention compatibility. */
+	int		(*set_flags)(struct clk_hw *hw, unsigned int flags);
 };
 
 /**

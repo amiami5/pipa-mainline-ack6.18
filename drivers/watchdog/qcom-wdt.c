@@ -11,6 +11,12 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/watchdog.h>
+#include <linux/timer.h>
+
+static bool pipa_diag_fallback;
+module_param(pipa_diag_fallback, bool, 0400);
+MODULE_PARM_DESC(pipa_diag_fallback,
+	"Pipa-only watchdog bite backup for the 600s diagnostic panic");
 
 enum wdt_reg {
 	WDT_RST,
@@ -49,6 +55,9 @@ struct qcom_wdt {
 	unsigned long		rate;
 	void __iomem		*base;
 	const u32		*layout;
+	struct timer_list diagnostic_timer;
+	raw_spinlock_t diagnostic_lock;
+	bool diagnostic_armed;
 };
 
 static void __iomem *wdt_addr(struct qcom_wdt *wdt, enum wdt_reg reg)
@@ -75,29 +84,70 @@ static int qcom_wdt_start(struct watchdog_device *wdd)
 {
 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
 	unsigned int bark = wdd->timeout - wdd->pretimeout;
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&wdt->diagnostic_lock, flags);
+	if (wdt->diagnostic_armed)
+		goto out;
 
 	writel(0, wdt_addr(wdt, WDT_EN));
 	writel(1, wdt_addr(wdt, WDT_RST));
 	writel(bark * wdt->rate, wdt_addr(wdt, WDT_BARK_TIME));
 	writel(wdd->timeout * wdt->rate, wdt_addr(wdt, WDT_BITE_TIME));
 	writel(QCOM_WDT_ENABLE, wdt_addr(wdt, WDT_EN));
+out:
+	raw_spin_unlock_irqrestore(&wdt->diagnostic_lock, flags);
 	return 0;
 }
 
 static int qcom_wdt_stop(struct watchdog_device *wdd)
 {
 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
+	unsigned long flags;
 
-	writel(0, wdt_addr(wdt, WDT_EN));
+	raw_spin_lock_irqsave(&wdt->diagnostic_lock, flags);
+	if (!wdt->diagnostic_armed)
+		writel(0, wdt_addr(wdt, WDT_EN));
+	raw_spin_unlock_irqrestore(&wdt->diagnostic_lock, flags);
 	return 0;
 }
 
 static int qcom_wdt_ping(struct watchdog_device *wdd)
 {
 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
+	unsigned long flags;
 
-	writel(1, wdt_addr(wdt, WDT_RST));
+	raw_spin_lock_irqsave(&wdt->diagnostic_lock, flags);
+	if (!wdt->diagnostic_armed)
+		writel(1, wdt_addr(wdt, WDT_RST));
+	raw_spin_unlock_irqrestore(&wdt->diagnostic_lock, flags);
 	return 0;
+}
+
+static void pipa_arm_watchdog_backup(struct timer_list *timer)
+{
+	struct qcom_wdt *wdt = timer_container_of(wdt, timer, diagnostic_timer);
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&wdt->diagnostic_lock, flags);
+	wdt->diagnostic_armed = true;
+	writel(0, wdt_addr(wdt, WDT_EN));
+	writel(1, wdt_addr(wdt, WDT_RST));
+	writel(30 * wdt->rate, wdt_addr(wdt, WDT_BARK_TIME));
+	writel(30 * wdt->rate, wdt_addr(wdt, WDT_BITE_TIME));
+	writel(QCOM_WDT_ENABLE, wdt_addr(wdt, WDT_EN));
+	/* Commit the independent bite before the later panic can stop CPUs. */
+	wmb();
+	raw_spin_unlock_irqrestore(&wdt->diagnostic_lock, flags);
+	dev_warn(wdt->wdd.parent,
+		 "pipa diagnostic: unpetted hardware bite armed for 30s\n");
+}
+
+static void pipa_cancel_watchdog_backup(void *data)
+{
+	struct qcom_wdt *wdt = data;
+
+	timer_shutdown_sync(&wdt->diagnostic_timer);
 }
 
 static int qcom_wdt_set_timeout(struct watchdog_device *wdd,
@@ -213,6 +263,7 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
 	if (!wdt)
 		return -ENOMEM;
+	raw_spin_lock_init(&wdt->diagnostic_lock);
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res)
@@ -300,6 +351,15 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 		return ret;
 
 	platform_set_drvdata(pdev, wdt);
+	if (pipa_diag_fallback && of_machine_is_compatible("xiaomi,pipa") &&
+	    wdt->wdd.max_timeout >= 30) {
+		timer_setup(&wdt->diagnostic_timer, pipa_arm_watchdog_backup, 0);
+		ret = devm_add_action_or_reset(dev, pipa_cancel_watchdog_backup, wdt);
+		if (ret)
+			return ret;
+		mod_timer(&wdt->diagnostic_timer, jiffies + 590 * HZ);
+		dev_warn(dev, "pipa diagnostic: watchdog backup scheduled at 590s\n");
+	}
 	return 0;
 }
 

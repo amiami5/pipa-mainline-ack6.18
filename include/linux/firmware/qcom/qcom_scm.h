@@ -133,6 +133,8 @@ int qcom_scm_hdcp_req(struct qcom_scm_hdcp_req *req, u32 req_cnt, u32 *resp);
 
 int qcom_scm_iommu_set_pt_format(u32 sec_id, u32 ctx_num, u32 pt_fmt);
 int qcom_scm_qsmmu500_wait_safe_toggle(bool en);
+int qcom_scm_smmu_notify_secure_lut(u32 client, bool enable);
+int qcom_scm_camera_protect_phy_lanes(bool protect, u64 lane_mask);
 
 int qcom_scm_lmh_dcvsh(u32 payload_fn, u32 payload_reg, u32 payload_val,
 		       u64 limit_node, u32 node_id, u64 version);
@@ -161,6 +163,18 @@ bool qcom_scm_lmh_dcvsh_available(void);
 #define QCOM_SCM_GPU_TSENSE_EN_REQ BIT(3)
 
 int qcom_scm_gpu_init_regs(u32 gpu_req);
+int qcom_scm_gpu_set_smmu_aperture(u32 context_bank, bool lpac);
+bool qcom_scm_dcvs_core_available(void);
+bool qcom_scm_dcvs_ca_available(void);
+int qcom_scm_io_reset(void);
+int qcom_scm_dcvs_reset(void);
+int qcom_scm_dcvs_init_v2(phys_addr_t addr, size_t size, int *version);
+int qcom_scm_dcvs_init_ca_v2(phys_addr_t addr, size_t size);
+int qcom_scm_dcvs_update(int level, s64 total_time, s64 busy_time);
+int qcom_scm_dcvs_update_v2(int level, s64 total_time, s64 busy_time);
+int qcom_scm_dcvs_update_ca_v2(int level, s64 total_time, s64 busy_time,
+			    int context_count);
+int qcom_scm_kgsl_dcvs_tuning(u32 mingap, u32 penalty, u32 numbusy);
 
 int qcom_scm_shm_bridge_create(u64 pfn_and_ns_perm_flags,
 			       u64 ipfn_and_s_perm_flags, u64 size_and_flags,

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 
+source "drivers/gpu/msm/Kconfig"
+
 config GPU_BUDDY
        bool
        help

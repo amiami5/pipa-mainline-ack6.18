@@ -20,6 +20,7 @@
 
 #include <linux/usb/ch9.h>
 #include <linux/usb/gadget.h>
+#include <linux/of.h>
 #include <linux/usb.h>
 
 #include "trace.h"
@@ -1415,8 +1416,16 @@ int usb_add_gadget(struct usb_gadget *gadget)
 	udc->dev.class = &udc_class;
 	udc->dev.groups = usb_udc_attr_groups;
 	udc->dev.parent = gadget->dev.parent;
-	ret = dev_set_name(&udc->dev, "%s",
-			kobject_name(&gadget->dev.parent->kobj));
+	if (of_machine_is_compatible("xiaomi,pipa") &&
+	    !strcmp(dev_name(gadget->dev.parent), "a600000.usb")) {
+		ret = dev_set_name(&udc->dev, "a600000.dwc3");
+		if (!ret)
+			dev_info(gadget->dev.parent,
+				 "pipa-usb: UDC name a600000.dwc3\n");
+	} else {
+		ret = dev_set_name(&udc->dev, "%s",
+				   kobject_name(&gadget->dev.parent->kobj));
+	}
 	if (ret)
 		goto err_put_udc;
 

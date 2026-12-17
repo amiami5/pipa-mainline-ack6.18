@@ -11,6 +11,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/seq_file.h>
+#include <linux/pm_runtime.h>
 
 #include <linux/pinctrl/pinconf-generic.h>
 #include <linux/pinctrl/pinconf.h>
@@ -32,6 +33,7 @@ struct lpi_pinctrl {
 	char __iomem *tlmm_base;
 	char __iomem *slew_base;
 	struct clk_bulk_data clks[MAX_LPI_NUM_CLKS];
+	bool runtime_clocks;
 	/* Protects from concurrent register updates */
 	struct mutex lock;
 	DECLARE_BITMAP(ever_gpio, MAX_NR_GPIO);
@@ -65,6 +67,38 @@ static int lpi_gpio_write(struct lpi_pinctrl *state, unsigned int pin,
 
 	return 0;
 }
+
+static int lpi_access_get(struct lpi_pinctrl *pctrl)
+{
+	if (!pctrl->runtime_clocks)
+		return 0;
+	return pm_runtime_resume_and_get(pctrl->dev);
+}
+
+static void lpi_access_put(struct lpi_pinctrl *pctrl)
+{
+	if (pctrl->runtime_clocks) {
+		pm_runtime_mark_last_busy(pctrl->dev);
+		pm_runtime_put_autosuspend(pctrl->dev);
+	}
+}
+
+int lpi_pinctrl_runtime_suspend(struct device *dev)
+{
+	struct lpi_pinctrl *pctrl = dev_get_drvdata(dev);
+
+	clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(lpi_pinctrl_runtime_suspend);
+
+int lpi_pinctrl_runtime_resume(struct device *dev)
+{
+	struct lpi_pinctrl *pctrl = dev_get_drvdata(dev);
+
+	return clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
+}
+EXPORT_SYMBOL_GPL(lpi_pinctrl_runtime_resume);
 
 static const struct pinctrl_ops lpi_gpio_pinctrl_ops = {
 	.get_groups_count	= pinctrl_generic_get_group_count,
@@ -108,7 +142,7 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 	struct lpi_pinctrl *pctrl = pinctrl_dev_get_drvdata(pctldev);
 	const struct lpi_pingroup *g = &pctrl->data->groups[group];
 	u32 val;
-	int i, pin = g->pin;
+	int i, pin = g->pin, ret;
 
 	for (i = 0; i < g->nfuncs; i++) {
 		if (g->funcs[i] == function)
@@ -117,6 +151,10 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 
 	if (WARN_ON(i == g->nfuncs))
 		return -EINVAL;
+
+	ret = lpi_access_get(pctrl);
+	if (ret < 0)
+		return ret;
 
 	mutex_lock(&pctrl->lock);
 	val = lpi_gpio_read(pctrl, pin, LPI_GPIO_CFG_REG);
@@ -145,6 +183,7 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 	u32p_replace_bits(&val, i, LPI_GPIO_FUNCTION_MASK);
 	lpi_gpio_write(pctrl, pin, LPI_GPIO_CFG_REG, val);
 	mutex_unlock(&pctrl->lock);
+	lpi_access_put(pctrl);
 
 	return 0;
 }
@@ -165,8 +204,13 @@ static int lpi_config_get(struct pinctrl_dev *pctldev,
 	int is_out;
 	int pull;
 	u32 ctl_reg;
+	int ret;
 
+	ret = lpi_access_get(state);
+	if (ret < 0)
+		return ret;
 	ctl_reg = lpi_gpio_read(state, pin, LPI_GPIO_CFG_REG);
+	lpi_access_put(state);
 	is_out = ctl_reg & LPI_GPIO_OE_MASK;
 	pull = FIELD_GET(LPI_GPIO_PULL_MASK, ctl_reg);
 
@@ -206,7 +250,7 @@ static int lpi_config_set_slew_rate(struct lpi_pinctrl *pctrl,
 {
 	unsigned long sval;
 	void __iomem *reg;
-	int slew_offset;
+	int slew_offset, ret;
 
 	if (slew > LPI_SLEW_RATE_MAX) {
 		dev_err(pctrl->dev, "invalid slew rate %u for pin: %d\n",
@@ -223,6 +267,9 @@ static int lpi_config_set_slew_rate(struct lpi_pinctrl *pctrl,
 	else
 		reg = pctrl->slew_base + LPI_SLEW_RATE_CTL_REG;
 
+	ret = lpi_access_get(pctrl);
+	if (ret < 0)
+		return ret;
 	mutex_lock(&pctrl->lock);
 
 	sval = ioread32(reg);
@@ -231,6 +278,7 @@ static int lpi_config_set_slew_rate(struct lpi_pinctrl *pctrl,
 	iowrite32(sval, reg);
 
 	mutex_unlock(&pctrl->lock);
+	lpi_access_put(pctrl);
 
 	return 0;
 }
@@ -287,6 +335,9 @@ static int lpi_config_set(struct pinctrl_dev *pctldev, unsigned int group,
 	 * As per Hardware Programming Guide, when configuring pin as output,
 	 * set the pin value before setting output-enable (OE).
 	 */
+	ret = lpi_access_get(pctrl);
+	if (ret < 0)
+		return ret;
 	if (output_enabled) {
 		val = u32_encode_bits(value ? 1 : 0, LPI_GPIO_VALUE_OUT_MASK);
 		lpi_gpio_write(pctrl, group, LPI_GPIO_VALUE_REG, val);
@@ -302,6 +353,7 @@ static int lpi_config_set(struct pinctrl_dev *pctldev, unsigned int group,
 
 	lpi_gpio_write(pctrl, group, LPI_GPIO_CFG_REG, val);
 	mutex_unlock(&pctrl->lock);
+	lpi_access_put(pctrl);
 
 	return 0;
 }
@@ -352,9 +404,14 @@ static int lpi_gpio_direction_output(struct gpio_chip *chip,
 static int lpi_gpio_get(struct gpio_chip *chip, unsigned int pin)
 {
 	struct lpi_pinctrl *state = gpiochip_get_data(chip);
+	int ret, val;
 
-	return lpi_gpio_read(state, pin, LPI_GPIO_VALUE_REG) &
-		LPI_GPIO_VALUE_IN_MASK;
+	ret = lpi_access_get(state);
+	if (ret < 0)
+		return ret;
+	val = lpi_gpio_read(state, pin, LPI_GPIO_VALUE_REG);
+	lpi_access_put(state);
+	return val & LPI_GPIO_VALUE_IN_MASK;
 }
 
 static int lpi_gpio_set(struct gpio_chip *chip, unsigned int pin, int value)
@@ -397,7 +454,12 @@ static void lpi_gpio_dbg_show_one(struct seq_file *s,
 
 	pctldev = pctldev ? : state->ctrl;
 	pindesc = pctldev->desc->pins[offset];
+	if (lpi_access_get(state) < 0) {
+		seq_puts(s, " unavailable");
+		return;
+	}
 	ctl_reg = lpi_gpio_read(state, offset, LPI_GPIO_CFG_REG);
+	lpi_access_put(state);
 	is_out = ctl_reg & LPI_GPIO_OE_MASK;
 
 	func = FIELD_GET(LPI_GPIO_FUNCTION_MASK, ctl_reg);
@@ -500,8 +562,23 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		return ret;
 
 	ret = clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
+	/* SM8250 AFE clock voting can time out while ADSP services settle. */
+	if (ret == -ETIMEDOUT &&
+	    of_device_is_compatible(dev->of_node, "qcom,sm8250-lpass-lpi-pinctrl"))
+		ret = -EPROBE_DEFER;
 	if (ret)
 		return dev_err_probe(dev, ret, "Can't enable clocks\n");
+
+	/* Only SM8250 installs the matching runtime PM callbacks. */
+	pctrl->runtime_clocks = of_device_is_compatible(dev->of_node,
+					"qcom,sm8250-lpass-lpi-pinctrl");
+	if (pctrl->runtime_clocks) {
+		pm_runtime_set_active(dev);
+		pm_runtime_get_noresume(dev);
+		pm_runtime_set_autosuspend_delay(dev, 100);
+		pm_runtime_use_autosuspend(dev);
+		pm_runtime_enable(dev);
+	}
 
 	pctrl->desc.pctlops = &lpi_gpio_pinctrl_ops;
 	pctrl->desc.pmxops = &lpi_gpio_pinmux_ops;
@@ -536,9 +613,15 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		goto err_pinctrl;
 	}
 
+	lpi_access_put(pctrl);
 	return 0;
 
 err_pinctrl:
+	if (pctrl->runtime_clocks) {
+		pm_runtime_disable(dev);
+		pm_runtime_put_noidle(dev);
+		pm_runtime_dont_use_autosuspend(dev);
+	}
 	mutex_destroy(&pctrl->lock);
 	clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
 
@@ -551,8 +634,14 @@ void lpi_pinctrl_remove(struct platform_device *pdev)
 	struct lpi_pinctrl *pctrl = platform_get_drvdata(pdev);
 	int i;
 
+	if (pctrl->runtime_clocks) {
+		pm_runtime_barrier(&pdev->dev);
+		pm_runtime_disable(&pdev->dev);
+		pm_runtime_dont_use_autosuspend(&pdev->dev);
+	}
 	mutex_destroy(&pctrl->lock);
-	clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
+	if (!pctrl->runtime_clocks || !pm_runtime_status_suspended(&pdev->dev))
+		clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
 
 	for (i = 0; i < pctrl->data->npins; i++)
 		pinctrl_generic_remove_group(pctrl->ctrl, i);

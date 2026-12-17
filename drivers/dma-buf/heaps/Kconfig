@@ -13,6 +13,13 @@ config DMABUF_HEAPS_CMA
 	  by the Contiguous Memory Allocator (CMA). If your system has these
 	  regions, you should say Y here.
 
+config DMABUF_HEAPS_LEGACY_ION
+	bool "Pipa legacy ION fd ABI"
+	depends on DMABUF_HEAPS_CMA=y
+	help
+	  Expose the HOS4 QSEECom fd-return allocation ABI backed by the
+	  pipa QSEECom and trusted-application contiguous memory pools.
+
 config DMABUF_HEAPS_CMA_LEGACY
 	bool "Legacy DMA-BUF CMA Heap"
 	default y

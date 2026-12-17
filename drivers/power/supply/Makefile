@@ -125,3 +125,5 @@ obj-$(CONFIG_CHARGER_SURFACE)	+= surface_charger.o
 obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
 obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
 obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+obj-$(CONFIG_BATTERY_PIPA_FG_MONITOR) += pipa_fg_monitor.o
+obj-$(CONFIG_NU1665_PIPA_HALL) += nu1665-pipa-hall.o

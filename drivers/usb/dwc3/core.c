@@ -48,6 +48,11 @@
 
 #define DWC3_DEFAULT_AUTOSUSPEND_DELAY	5000 /* ms */
 
+/* Keep an enumerated PC connection across pipa s2idle; runtime opt-out. */
+static bool pipa_retain_gadget = true;
+module_param(pipa_retain_gadget, bool, 0644);
+MODULE_PARM_DESC(pipa_retain_gadget, "Retain configured pipa USB gadget during system sleep");
+
 /**
  * dwc3_get_dr_mode - Validates and sets dr_mode
  * @dwc: pointer to our context structure
@@ -2709,6 +2714,18 @@ int dwc3_pm_suspend(struct dwc3 *dwc)
 	struct device *dev = dwc->dev;
 	int		ret;
 
+	if (pipa_retain_gadget && of_machine_is_compatible("xiaomi,pipa") &&
+	    dwc->current_dr_role == DWC3_GCTL_PRTCAP_DEVICE &&
+	    !pm_runtime_suspended(dev) && dwc->gadget &&
+	    dwc->gadget->state == USB_STATE_CONFIGURED &&
+	    dwc->connected && dwc->softconnect) {
+		ret = enable_irq_wake(dwc->irq_gadget);
+		if (ret)
+			return ret;
+		dwc->pipa_gadget_retained = true;
+		return 0;
+	}
+
 	ret = dwc3_suspend_common(dwc, PMSG_SUSPEND);
 	if (ret)
 		return ret;
@@ -2723,6 +2740,12 @@ int dwc3_pm_resume(struct dwc3 *dwc)
 {
 	struct device *dev = dwc->dev;
 	int		ret = 0;
+
+	if (dwc->pipa_gadget_retained) {
+		disable_irq_wake(dwc->irq_gadget);
+		dwc->pipa_gadget_retained = false;
+		return 0;
+	}
 
 	pinctrl_pm_select_default_state(dev);
 

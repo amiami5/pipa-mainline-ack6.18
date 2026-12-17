@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_PIPA_BT_POWER) += pipa-bluetooth-power.o
 #
 # Makefile for the Linux Bluetooth HCI device drivers.
 #

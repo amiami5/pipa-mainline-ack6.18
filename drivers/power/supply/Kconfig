@@ -1097,4 +1097,23 @@ config FUEL_GAUGE_MM8013
 	  the state of charge, temperature, cycle count, actual and design
 	  capacity, etc.
 
+config BATTERY_PIPA_FG_MONITOR
+	tristate "Pipa PM8150B read-only fuel gauge monitor"
+	depends on MFD_SPMI_PMIC
+	help
+	  Expose live PM8150B firmware fuel gauge readings on Xiaomi Pad 6.
+	  Does not program charging parameters or battery profiles.
+
+config NU1665_PIPA_HALL
+	tristate "Xiaomi Pad 6 NU1665 magnetic pen attachment"
+	depends on I2C && GPIOLIB && OF
+	depends on BATTERY_PIPA_FG_MONITOR
+	help
+	  Report the two real NU1665 magnetic attachment inputs on pipa.
+	  This initial port does not enable reverse charging or update
+	  controller firmware. It preserves Bluetooth pen input behavior.
+	  Read-only attributes expose the raw levels and attachment state.
+	  The two hall IRQs notify userspace without periodic polling.
+	  Select this only for a Xiaomi Pad 6 with the matching board DT.
+
 endif # POWER_SUPPLY

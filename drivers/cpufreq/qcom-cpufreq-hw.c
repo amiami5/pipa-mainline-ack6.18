@@ -557,6 +557,25 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 	policy->dvfs_possible_from_any_cpu = true;
 	data->policy = policy;
 
+	/* Pipa bring-up: retain the complete firmware LUT, including its tail. */
+	if (of_machine_is_compatible("xiaomi,pipa")) {
+		unsigned int row;
+		const struct qcom_cpufreq_soc_data *soc = qcom_cpufreq.soc_data;
+
+		dev_info(cpu_dev, "pipa-epss: domain=%d xo=%lu alternate=%lu\n",
+			 index, xo_rate, cpu_hw_rate);
+		for (row = 0; row < LUT_MAX_ENTRIES; row++) {
+			u32 freq = readl_relaxed(data->base + soc->reg_freq_lut +
+						row * soc->lut_row_size);
+			u32 volt = readl_relaxed(data->base + soc->reg_volt_lut +
+						row * soc->lut_row_size);
+
+			dev_info(cpu_dev,
+				 "pipa-epss-lut: domain=%d row=%u freq=%#010x volt=%#010x\n",
+				 index, row, freq, volt);
+		}
+	}
+
 	ret = qcom_cpufreq_hw_read_lut(cpu_dev, policy);
 	if (ret) {
 		dev_err(dev, "Domain-%d failed to read LUT\n", index);

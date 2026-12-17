@@ -321,6 +321,7 @@ struct ufs_qcom_host {
 	struct ufs_pa_layer_attr dev_req_params;
 	struct clk_bulk_data *clks;
 	u32 num_clks;
+	bool pipa_phy_retained;
 	bool is_lane_clks_enabled;
 
 	struct icc_path *icc_ddr;

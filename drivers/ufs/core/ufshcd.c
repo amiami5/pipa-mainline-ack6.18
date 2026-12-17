@@ -28,6 +28,7 @@
 #include <scsi/scsi_dbg.h>
 #include <scsi/scsi_driver.h>
 #include <scsi/scsi_eh.h>
+#include <scsi/ufs/ioctl.h>
 #include <ufs/ufs.h>
 #include "ufshcd-priv.h"
 #include <ufs/ufs_quirks.h>
@@ -7001,7 +7002,19 @@ static void ufshcd_err_handler(struct work_struct *work)
 		 * is already in progress.
 		 */
 		ufshcd_rpm_get_noresume(hba);
-		if (hba->pm_op_in_progress) {
+		/*
+		 * System sleep owns host_sem until W-LUN resume completes.
+		 * Do not bypass it and reset the host concurrently with resume.
+		 * Keep the no-wait path for runtime PM, which does not own that
+		 * semaphore across its suspend/resume pair.
+		 */
+		if (hba->pm_op_in_progress &&
+		    !READ_ONCE(hba->system_suspending)) {
+			dev_warn_ratelimited(hba->dev,
+				"ufs-pm-audit: EH recovery during PM sys_suspended=%d system_suspending=%d runtime=%d link=%d dev=%d\n",
+				hba->is_sys_suspended, hba->system_suspending,
+				pm_runtime_active(hba->dev), hba->uic_link_state,
+				hba->curr_dev_pwr_mode);
 			ufshcd_link_recovery(hba);
 			ufshcd_rpm_put(hba);
 			return;
@@ -9490,6 +9503,77 @@ static struct ufs_hba_variant_params ufs_hba_vps = {
 	.ondemand_data.downdifferential	= 5,
 };
 
+static int ufshcd_legacy_query_ioctl(struct ufs_hba *hba, u8 lun,
+				   void __user *buffer)
+{
+	struct ufs_ioctl_query_data query;
+	u8 __user *user_data = buffer;
+	u8 *desc;
+	u8 index;
+	int length, err;
+
+	if (copy_from_user(&query, buffer, sizeof(query)))
+		return -EFAULT;
+	if (query.opcode != UPIU_QUERY_OPCODE_READ_DESC)
+		return -EINVAL;
+
+	switch (query.idn) {
+	case QUERY_DESC_IDN_DEVICE:
+	case QUERY_DESC_IDN_CONFIGURATION:
+	case QUERY_DESC_IDN_INTERCONNECT:
+	case QUERY_DESC_IDN_GEOMETRY:
+	case QUERY_DESC_IDN_POWER:
+		index = 0;
+		break;
+	case QUERY_DESC_IDN_UNIT:
+		if (!ufs_is_valid_unit_desc_lun(&hba->dev_info, lun))
+			return -EINVAL;
+		index = lun;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	length = min_t(int, QUERY_DESC_MAX_SIZE, query.buf_size);
+	if (length < QUERY_DESC_MIN_SIZE)
+		return -EINVAL;
+	desc = kzalloc(length, GFP_KERNEL);
+	if (!desc)
+		return -ENOMEM;
+	err = ufshcd_query_descriptor_retry(hba, query.opcode, query.idn,
+					    index, 0, desc, &length);
+	if (!err) {
+		query.buf_size = min_t(int, query.buf_size, length);
+		if (copy_to_user(buffer, &query, sizeof(query)) ||
+		    copy_to_user(user_data + sizeof(query), desc, query.buf_size))
+			err = -EFAULT;
+	}
+	dev_info_ratelimited(hba->dev,
+		"pipa-ufs-query: lun=%#x idn=%#x size=%u ret=%d\n",
+		lun, query.idn, query.buf_size, err);
+	kfree(desc);
+	return err;
+}
+
+static int ufshcd_legacy_ioctl(struct scsi_device *sdev, unsigned int cmd,
+			       void __user *buffer)
+{
+	struct ufs_hba *hba = shost_priv(sdev->host);
+	int err;
+
+	if (cmd != UFS_IOCTL_QUERY || !of_machine_is_compatible("xiaomi,pipa"))
+		return -ENOIOCTLCMD;
+	if (!buffer)
+		return -EINVAL;
+	err = pm_runtime_resume_and_get(hba->dev);
+	if (err < 0)
+		return err;
+	err = ufshcd_legacy_query_ioctl(hba,
+				ufshcd_scsi_to_upiu_lun(sdev->lun), buffer);
+	pm_runtime_put_sync(hba->dev);
+	return err;
+}
+
 static const struct scsi_host_template ufshcd_driver_template = {
 	.module			= THIS_MODULE,
 	.name			= UFSHCD,
@@ -9505,6 +9589,10 @@ static const struct scsi_host_template ufshcd_driver_template = {
 	.eh_device_reset_handler = ufshcd_eh_device_reset_handler,
 	.eh_host_reset_handler   = ufshcd_eh_host_reset_handler,
 	.eh_timed_out		= ufshcd_eh_timed_out,
+	.ioctl			= ufshcd_legacy_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl		= ufshcd_legacy_ioctl,
+#endif
 	.this_id		= -1,
 	.sg_tablesize		= SG_ALL,
 	.max_segment_size	= PRDT_DATA_BYTE_COUNT_MAX,
@@ -10380,6 +10468,11 @@ static int __ufshcd_wl_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 		} else {
 			dev_err(hba->dev, "%s: hibern8 exit failed %d\n",
 					__func__, ret);
+			dev_warn(hba->dev,
+				"ufs-pm-audit: resume recovery op=%d eh=%d sys_suspended=%d system_suspending=%d runtime=%d\n",
+				pm_op, ufshcd_eh_in_progress(hba),
+				hba->is_sys_suspended, hba->system_suspending,
+				pm_runtime_active(hba->dev));
 			/*
 			 * If the h8 exit fails during the runtime resume
 			 * process, it becomes stuck and cannot be recovered

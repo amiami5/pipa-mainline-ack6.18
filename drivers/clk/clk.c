@@ -9,6 +9,7 @@
 #include <linux/clk/clk-conf.h>
 #include <linux/clkdev.h>
 #include <linux/clk.h>
+#include <linux/clk/qcom.h>
 #include <linux/clk-provider.h>
 #include <linux/device.h>
 #include <linux/err.h>
@@ -3068,6 +3069,26 @@ static int clk_core_set_phase_nolock(struct clk_core *core, int degrees)
 
 	return ret;
 }
+
+int clk_set_flags(struct clk *clk, unsigned long flags)
+{
+	int ret;
+
+	if (!clk)
+		return 0;
+	if (IS_ERR(clk))
+		return PTR_ERR(clk);
+	if (flags > U32_MAX)
+		return -EINVAL;
+	clk_prepare_lock();
+	if (!clk->core->ops->set_flags)
+		ret = -EOPNOTSUPP;
+	else
+		ret = clk->core->ops->set_flags(clk->core->hw, flags);
+	clk_prepare_unlock();
+	return ret;
+}
+EXPORT_SYMBOL_GPL(clk_set_flags);
 
 /**
  * clk_set_phase - adjust the phase shift of a clock signal

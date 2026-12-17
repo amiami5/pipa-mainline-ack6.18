@@ -11,6 +11,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/phy/phy.h>
+#include <linux/phy/phy-qcom-pipa.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
@@ -134,6 +135,8 @@ struct qcom_snps_hsphy {
 	struct regulator_bulk_data vregs[SNPS_HS_NUM_VREGS];
 
 	bool phy_initialized;
+	bool apsd_active;
+	u32 apsd_ctrl2, apsd_utmi0, apsd_cfg0;
 	enum phy_mode mode;
 	struct phy_override_seq update_seq_cfg[NUM_HSPHY_TUNING_PARAMS];
 };
@@ -230,6 +233,47 @@ static int qcom_snps_hsphy_set_mode(struct phy *phy, enum phy_mode mode,
 				    int submode)
 {
 	struct qcom_snps_hsphy *hsphy = phy_get_drvdata(phy);
+	int ret;
+
+	/* The generic PHY core serializes set_mode operations. Keep the
+	 * original masked fields, so detection never leaves USB overrides set.
+	 */
+	if (submode == PIPA_USB_APSD_BEGIN || submode == PIPA_USB_APSD_END) {
+		if (!of_machine_is_compatible("xiaomi,pipa") ||
+		    mode != PHY_MODE_USB_DEVICE || !hsphy->phy_initialized)
+			return -EINVAL;
+		if (submode == PIPA_USB_APSD_BEGIN) {
+			if (hsphy->apsd_active)
+				return -EBUSY;
+			ret = clk_bulk_prepare_enable(hsphy->num_clks, hsphy->clks);
+			if (ret)
+				return ret;
+			hsphy->apsd_ctrl2 = readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_CTRL2);
+			hsphy->apsd_utmi0 = readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_UTMI_CTRL0);
+			hsphy->apsd_cfg0 = readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_CFG0);
+			qcom_snps_hsphy_write_mask(hsphy->base, USB2_PHY_USB_PHY_HS_PHY_CTRL2,
+				USB2_SUSPEND_N_SEL | USB2_SUSPEND_N,
+				USB2_SUSPEND_N_SEL | USB2_SUSPEND_N);
+			qcom_snps_hsphy_write_mask(hsphy->base, USB2_PHY_USB_PHY_UTMI_CTRL0,
+				OPMODE_MASK, OPMODE_NONDRIVING);
+			qcom_snps_hsphy_write_mask(hsphy->base, USB2_PHY_USB_PHY_CFG0,
+				UTMI_PHY_DATAPATH_CTRL_OVERRIDE_EN,
+				UTMI_PHY_DATAPATH_CTRL_OVERRIDE_EN);
+			hsphy->apsd_active = true;
+		} else if (hsphy->apsd_active) {
+			qcom_snps_hsphy_write_mask(hsphy->base, USB2_PHY_USB_PHY_CFG0,
+				UTMI_PHY_DATAPATH_CTRL_OVERRIDE_EN, hsphy->apsd_cfg0);
+			qcom_snps_hsphy_write_mask(hsphy->base, USB2_PHY_USB_PHY_UTMI_CTRL0,
+				OPMODE_MASK, hsphy->apsd_utmi0);
+			qcom_snps_hsphy_write_mask(hsphy->base, USB2_PHY_USB_PHY_HS_PHY_CTRL2,
+				USB2_SUSPEND_N_SEL | USB2_SUSPEND_N, hsphy->apsd_ctrl2);
+			hsphy->apsd_active = false;
+			clk_bulk_disable_unprepare(hsphy->num_clks, hsphy->clks);
+		}
+		return 0;
+	}
+	if (hsphy->apsd_active)
+		return -EBUSY;
 
 	hsphy->mode = mode;
 	return 0;

@@ -505,6 +505,14 @@ config KHADAS_MCU_FAN_THERMAL
 	  If you say yes here you get support for the FAN controlled
 	  by the Microcontroller found on the Khadas VIM boards.
 
+config PIPA_THERMAL_MESSAGE
+	bool "Pipa userspace thermal message compatibility"
+	depends on ARCH_QCOM && OF
+	help
+	  Expose the legacy board/ambient temperature mailbox used by pipa's
+	  vendor thermal daemon and system framework. Values come from the
+	  daemon; unread mailboxes return ENODATA instead of fake temperatures.
+
 config LOONGSON2_THERMAL
 	tristate "Loongson-2 SoC series thermal driver"
 	depends on LOONGARCH || COMPILE_TEST

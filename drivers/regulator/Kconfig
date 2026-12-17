@@ -1819,4 +1819,12 @@ config REGULATOR_QCOM_LABIBB
 	  boost regulator and IBB can be used as a negative boost regulator
 	  for LCD display panel.
 
+config REGULATOR_QCOM_KONA_REFGEN
+	tristate "Qualcomm Kona reference generator"
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on OF
+	select REGMAP_MMIO
+	help
+	  Controls the Kona reference generator used by camera CSI PHYs.
+
 endif

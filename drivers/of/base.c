@@ -443,6 +443,20 @@ bool of_machine_compatible_match(const char *const *compats)
 	root = of_find_node_by_path("/");
 	if (root) {
 		rc = of_device_compatible_match(root, compats);
+		if (!rc) {
+			const char *model = NULL;
+			if (!of_property_read_string(root, "model", &model) &&
+			    model && strstr(model, "xiaomi pipa")) {
+				const char *const *c;
+				for (c = compats; c && *c; c++) {
+					if (!strcmp(*c, "xiaomi,pipa") ||
+					    !strcmp(*c, "qcom,sm8250")) {
+						rc = 1;
+						break;
+					}
+				}
+			}
+		}
 		of_node_put(root);
 	}
 

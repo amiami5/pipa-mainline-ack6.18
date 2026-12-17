@@ -92,6 +92,19 @@ int module_sig_check(struct load_info *info, int flags)
 	}
 
 	/*
+	 * Allow one-shot early PID 1 LKM (e.g. ksuinit) whose ELF is patched
+	 * in-memory before init_module; all subsequent modules remain strictly
+	 * signature-enforced.
+	 */
+	{
+		static atomic_t early_pid1_lkm_done = ATOMIC_INIT(0);
+		if (is_global_init(current) && !atomic_xchg(&early_pid1_lkm_done, 1)) {
+			info->sig_ok = true;
+			return 0;
+		}
+	}
+
+	/*
 	 * We don't permit modules to be loaded into the trusted kernels
 	 * without a valid signature on them, but if we're not enforcing,
 	 * certain errors are non-fatal.

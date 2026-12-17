@@ -559,6 +559,18 @@ config VCPU_STALL_DETECTOR
 
 	  If you do not intend to run this kernel as a guest, say N.
 
+config QSEECOM
+	bool "Qualcomm legacy QSEECom userspace interface"
+	depends on QCOM_SCM=y && QTEE_SHM_BRIDGE
+	depends on DMA_SHARED_BUFFER && OF_RESERVED_MEM && CMA
+	help
+	  Provide the legacy /dev/qseecom ioctl ABI used by Android vendor.
+
+config QSEECOM_COMPAT
+	bool "Legacy QSEECom 32-bit ioctl compatibility"
+	depends on QSEECOM && COMPAT
+	default y
+
 config TMR_MANAGER
 	tristate "Select TMR Manager"
 	depends on MICROBLAZE && MB_MANAGER
@@ -670,6 +682,14 @@ config PKVM_IOMMU_TEMPLATE
 
 		Say N here unless you know what you are doing.
 
+config PIPA_WLAN_CTRL
+	bool "Pipa legacy Android WLAN state control"
+	depends on ATH11K_PCI=y && CFG80211=y
+	help
+	  Provide the legacy /dev/wlan ON/OFF interface for the pipa vendor
+	  HAL with a built-in native ath11k radio. ON requires wlan0 to be
+	  registered by ath11k; OFF closes this radio's network interfaces.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
@@ -688,3 +708,4 @@ source "drivers/misc/keba/Kconfig"
 source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 endmenu
+source "drivers/misc/pipa_millet/Kconfig"

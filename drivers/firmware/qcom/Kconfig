@@ -14,6 +14,13 @@ config QCOM_TZMEM
 	tristate
 	select GENERIC_ALLOCATOR
 
+config QTEE_SHM_BRIDGE
+	bool "Qualcomm legacy TEE shared memory bridge"
+	depends on QCOM_SCM=y
+	depends on OF_RESERVED_MEM
+	help
+	  Register the shared memory bridge used by legacy Android QSEECom.
+
 choice
 	prompt "TrustZone interface memory allocator mode"
 	depends on QCOM_TZMEM

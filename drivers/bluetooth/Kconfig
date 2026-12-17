@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0
 
+config PIPA_BT_POWER
+	bool "Pipa QCA6390 downstream Bluetooth power ABI"
+	depends on ARCH_QCOM && RFKILL && GPIOLIB
+	help
+	  Provide the E404 btpower ioctl interface used by pipa's vendor HAL.
+
 menu "Bluetooth device drivers"
 	depends on BT
 

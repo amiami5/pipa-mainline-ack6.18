@@ -1,0 +1,8 @@
+config PIPA_MILLET
+	bool "Pipa Xiaomi Millet notification compatibility"
+	depends on ANDROID_BINDER_IPC && ANDROID_VENDOR_HOOKS
+	depends on NETFILTER && NF_SOCKET_IPV4 && NF_SOCKET_IPV6
+	help
+	  Legacy netlink31 Binder, signal and packet notifications for Xiaomi
+	  Greeze/Millet userspace. Extended Binder unfreeze is not advertised
+	  unless the supporting kernel interface is available.

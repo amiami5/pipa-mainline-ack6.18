@@ -3303,14 +3303,17 @@ int pci_host_probe(struct pci_host_bridge *bridge)
 
 	pci_lock_rescan_remove();
 	ret = pci_scan_root_bus_bridge(bridge);
-	pci_unlock_rescan_remove();
 	if (ret < 0) {
+		pci_unlock_rescan_remove();
 		dev_err(bridge->dev.parent, "Scanning root bridge failed");
 		return ret;
 	}
 
 	bus = bridge->bus;
 
+	/* Keep power-control rescans out until initial resource assignment
+	 * and device publication are complete, not just the root scan.
+	 */
 	/* If we must preserve the resource configuration, claim now */
 	if (bridge->preserve_config)
 		pci_bus_claim_resources(bus);
@@ -3324,7 +3327,6 @@ int pci_host_probe(struct pci_host_bridge *bridge)
 	list_for_each_entry(child, &bus->children, node)
 		pcie_bus_configure_settings(child);
 
-	pci_lock_rescan_remove();
 	pci_bus_add_devices(bus);
 	pci_unlock_rescan_remove();
 

@@ -10,6 +10,7 @@
 #include <linux/delay.h>
 #include <linux/export.h>
 #include <linux/clk-provider.h>
+#include <linux/clk/qcom.h>
 #include <linux/regmap.h>
 
 #include "clk-branch.h"
@@ -113,12 +114,37 @@ static int clk_branch_enable(struct clk_hw *hw)
 	return clk_branch_toggle(hw, true, clk_branch_check_halt);
 }
 
+static int clk_branch_set_flags(struct clk_hw *hw, unsigned int flags)
+{
+	struct clk_branch *br = to_clk_branch(hw);
+	u32 mask, value = 0;
+	int ret;
+
+	/* Original Qualcomm branch_mem_flags values; never touch enable/halt. */
+	switch (flags) {
+	case CLKFLAG_RETAIN_PERIPH: mask = BIT(13); value = mask; break;
+	case CLKFLAG_NORETAIN_PERIPH: mask = BIT(13); break;
+	case CLKFLAG_RETAIN_MEM: mask = BIT(14); value = mask; break;
+	case CLKFLAG_NORETAIN_MEM: mask = BIT(14); break;
+	case CLKFLAG_PERIPH_OFF_SET: mask = BIT(12); value = mask; break;
+	case CLKFLAG_PERIPH_OFF_CLEAR: mask = BIT(12); break;
+	default: return -EINVAL;
+	}
+	ret = regmap_update_bits(br->clkr.regmap, br->halt_reg, mask, value);
+	if (ret)
+		return ret;
+	mb();
+	udelay(1);
+	return 0;
+}
+
 static void clk_branch_disable(struct clk_hw *hw)
 {
 	clk_branch_toggle(hw, false, clk_branch_check_halt);
 }
 
 const struct clk_ops clk_branch_ops = {
+	.set_flags = clk_branch_set_flags,
 	.enable = clk_branch_enable,
 	.disable = clk_branch_disable,
 	.is_enabled = clk_is_enabled_regmap,
@@ -173,6 +199,7 @@ const struct clk_ops clk_branch2_mem_ops = {
 EXPORT_SYMBOL_GPL(clk_branch2_mem_ops);
 
 const struct clk_ops clk_branch2_ops = {
+	.set_flags = clk_branch_set_flags,
 	.enable = clk_branch2_enable,
 	.disable = clk_branch2_disable,
 	.is_enabled = clk_is_enabled_regmap,
