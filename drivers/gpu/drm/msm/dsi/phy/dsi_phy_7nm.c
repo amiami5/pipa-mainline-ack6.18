@@ -8,7 +8,6 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
-#include <linux/of.h>
 
 #include "dsi_phy.h"
 #include "dsi.xml.h"
@@ -110,27 +109,6 @@ struct dsi_pll_7nm {
  * mode, where the master PLL's clk_ops needs access the slave's private data
  */
 static struct dsi_pll_7nm *pll_7nm_list[DSI_MAX];
-
-void pipa_dsi_phy_dump(void);
-void pipa_dsi_phy_dump(void)
-{
-	int i;
-	for (i = 0; i < DSI_MAX; i++) {
-		struct dsi_pll_7nm *pll = pll_7nm_list[i];
-		if (!pll || !pll->phy || !pll->phy->base || !pll->phy->pll_base)
-			continue;
-		pr_err("pipa-phy%d-dump: cnt=%d on=%d cmn_ctrl0=%#x cfg0=%#x cfg1=%#x pll_ctrl=%#x lane0=%#x pll_stat=%#x\n",
-		       i, pll->pll_enable_cnt, pll->phy->pll_on,
-		       readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0),
-		       readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CLK_CFG0),
-		       readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CLK_CFG1),
-		       readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL),
-		       readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_LANE_CTRL0),
-		       readl(pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_COMMON_STATUS_ONE));
-	}
-}
-EXPORT_SYMBOL_GPL(pipa_dsi_phy_dump);
-
 
 static void dsi_pll_enable_pll_bias(struct dsi_pll_7nm *pll);
 static void dsi_pll_disable_pll_bias(struct dsi_pll_7nm *pll);
@@ -517,7 +495,6 @@ static int dsi_pll_7nm_vco_prepare(struct clk_hw *hw)
 {
 	struct dsi_pll_7nm *pll_7nm = to_pll_7nm(hw);
 	int rc;
-	pr_err("pipa-vco-prep: id=%d cnt=%d on=%d\n", pll_7nm->phy->id, pll_7nm->pll_enable_cnt, pll_7nm->phy->pll_on);
 
 	dsi_pll_enable_pll_bias(pll_7nm);
 	if (pll_7nm->slave)
@@ -571,7 +548,6 @@ static void dsi_pll_disable_sub(struct dsi_pll_7nm *pll)
 static void dsi_pll_7nm_vco_unprepare(struct clk_hw *hw)
 {
 	struct dsi_pll_7nm *pll_7nm = to_pll_7nm(hw);
-	pr_err("pipa-vco-unprep: id=%d cnt=%d on=%d\n", pll_7nm->phy->id, pll_7nm->pll_enable_cnt, pll_7nm->phy->pll_on);
 
 	/*
 	 * To avoid any stray glitches while abruptly powering down the PLL
@@ -642,25 +618,6 @@ static int dsi_pll_7nm_clk_determine_rate(struct clk_hw *hw,
 
 	return 0;
 }
-
-
-extern void pipa_smmu_dump_faults(void);
-void pipa_dsi_phy_ensure_pll(void);
-void pipa_dsi_phy_ensure_pll(void)
-{
-	struct dsi_pll_7nm *pll = pll_7nm_list[0];
-	u32 ctrl;
-
-	if (!pll || !pll->phy || !pll->phy->base)
-		return;
-	ctrl = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
-	if (pll->phy->pll_on && !(ctrl & BIT(0))) {
-		pr_err("pipa-phy-fix: phy0 pll_on=1 but CMN_PLL_CNTRL=%#x, re-running vco_prepare!\n", ctrl);
-		pipa_smmu_dump_faults();
-		dsi_pll_7nm_vco_prepare(pll->phy->vco_hw);
-	}
-}
-EXPORT_SYMBOL_GPL(pipa_dsi_phy_ensure_pll);
 
 static const struct clk_ops clk_ops_dsi_pll_7nm_vco = {
 	.determine_rate = dsi_pll_7nm_clk_determine_rate,
@@ -1030,27 +987,6 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
 		return -EINVAL;
 	}
 
-	/* Experimental pipa-only comparison with the shipping M82 PHY table.
-	 * The downstream lane_v4 bytes map to TIMING_CTRL_0..13 here.
-	 * Keep this limited to the stock approximately 1 GHz D-PHY link.
-	 */
-	if (!phy->cphy_mode &&
-	    (phy->cfg->quirks & DSI_PHY_7NM_QUIRK_V4_1) &&
-	    of_machine_is_compatible("xiaomi,pipa") &&
-	    clk_req->bitclk_rate >= 1000000000UL &&
-	    clk_req->bitclk_rate <= 1020000000UL) {
-		timing->clk_zero = 0x22;
-		timing->clk_prepare = 0x08;
-		timing->clk_trail = 0x09;
-		timing->hs_exit = 0x19;
-		timing->hs_zero = 0x17;
-		timing->hs_prepare = 0x09;
-		timing->hs_trail = 0x09;
-		timing->hs_rqst = 0x09;
-		timing->shared_timings.clk_pre = 0x1c;
-		timing->shared_timings.clk_post = 0x0e;
-	}
-
 	if (dsi_phy_hw_v4_0_is_pll_on(phy))
 		pr_warn("PLL turned on before configuring PHY\n");
 
@@ -1154,7 +1090,6 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
 		glbl_rescode_bot_ctrl = 0x3c;
 	}
 
-	pr_err("pipa-phy-en: id=%d cnt=%d on=%d pll_ctrl=%#x\n", phy->id, pll->pll_enable_cnt, phy->pll_on, readl(base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL));
 	spin_lock_irqsave(&pll->pll_enable_lock, flags);
 	pll->pll_enable_cnt = 1;
 	/* de-assert digital and pll power down */
@@ -1250,14 +1185,6 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
 	}
 
 	/* DSI lane settings */
-	if (!phy->cphy_mode)
-		dev_info(&phy->pdev->dev,
-			 "pipa-phy-audit: phy%u timing=00 %02x %02x %02x %02x %02x %02x %02x %02x 02 04 00 %02x %02x\n",
-			 phy->id, timing->clk_zero, timing->clk_prepare,
-			 timing->clk_trail, timing->hs_exit, timing->hs_zero,
-			 timing->hs_prepare, timing->hs_trail, timing->hs_rqst,
-			 timing->shared_timings.clk_pre,
-			 timing->shared_timings.clk_post);
 	dsi_phy_hw_v4_0_lane_settings(phy);
 
 	DBG("DSI%d PHY enabled", phy->id);

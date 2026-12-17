@@ -12,7 +12,6 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/interconnect.h>
-#include <linux/power_supply.h>
 #include <linux/platform_device.h>
 #include <linux/phy/phy.h>
 #include <linux/usb/of.h>
@@ -86,10 +85,6 @@ struct dwc3_qcom {
 	struct icc_path		*icc_path_apps;
 
 	enum usb_role		current_role;
-	struct notifier_block	pipa_psy_nb;
-	struct work_struct	pipa_vbus_work;
-	bool			pipa_psy_registered;
-	int			pipa_vbus_present;
 };
 
 #define to_dwc3_qcom(d) container_of((d), struct dwc3_qcom, dwc)
@@ -169,54 +164,6 @@ static int dwc3_qcom_interconnect_disable(struct dwc3_qcom *qcom)
  * @qcom:			Pointer to the concerned usb core.
  *
  */
-
-static void dwc3_qcom_pipa_vbus_work(struct work_struct *work)
-{
-	struct dwc3_qcom *qcom = container_of(work, struct dwc3_qcom,
-					   pipa_vbus_work);
-	union power_supply_propval val;
-	struct power_supply *psy;
-	int ret;
-
-	psy = power_supply_get_by_name("usb");
-	if (!psy)
-		return;
-	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_PRESENT, &val);
-	power_supply_put(psy);
-	if (ret || !!val.intval == qcom->pipa_vbus_present)
-		return;
-
-	ret = pm_runtime_resume_and_get(qcom->dev);
-	if (ret < 0)
-		return;
-	dwc3_qcom_vbus_override_enable(qcom, !!val.intval);
-	qcom->pipa_vbus_present = !!val.intval;
-	dev_info(qcom->dev, "pipa physical VBUS %s\n",
-		 val.intval ? "attached" : "detached");
-	pm_runtime_mark_last_busy(qcom->dev);
-	pm_runtime_put_autosuspend(qcom->dev);
-}
-
-static int dwc3_qcom_pipa_psy_notify(struct notifier_block *nb,
-				   unsigned long event, void *data)
-{
-	struct dwc3_qcom *qcom = container_of(nb, struct dwc3_qcom, pipa_psy_nb);
-	struct power_supply *psy = data;
-
-	if (event == PSY_EVENT_PROP_CHANGED && !strcmp(psy->desc->name, "usb"))
-		queue_work(system_freezable_wq, &qcom->pipa_vbus_work);
-	return NOTIFY_OK;
-}
-
-static void dwc3_qcom_pipa_vbus_stop(struct dwc3_qcom *qcom)
-{
-	if (!qcom->pipa_psy_registered)
-		return;
-	power_supply_unreg_notifier(&qcom->pipa_psy_nb);
-	cancel_work_sync(&qcom->pipa_vbus_work);
-	qcom->pipa_psy_registered = false;
-}
-
 static int dwc3_qcom_interconnect_init(struct dwc3_qcom *qcom)
 {
 	enum usb_device_speed max_speed;
@@ -449,18 +396,6 @@ static int dwc3_qcom_resume(struct dwc3_qcom *qcom, bool wakeup)
 	}
 
 	qcom->is_suspended = false;
-
-	if (of_machine_is_compatible("xiaomi,pipa") &&
-	    (qcom->mode == USB_DR_MODE_PERIPHERAL || qcom->mode == USB_DR_MODE_OTG)) {
-		INIT_WORK(&qcom->pipa_vbus_work, dwc3_qcom_pipa_vbus_work);
-		qcom->pipa_vbus_present = -1;
-		qcom->pipa_psy_nb.notifier_call = dwc3_qcom_pipa_psy_notify;
-		ret = power_supply_reg_notifier(&qcom->pipa_psy_nb);
-		if (!ret) {
-			qcom->pipa_psy_registered = true;
-			queue_work(system_freezable_wq, &qcom->pipa_vbus_work);
-		}
-	}
 
 	return 0;
 }
@@ -799,7 +734,6 @@ static void dwc3_qcom_remove(struct platform_device *pdev)
 	struct dwc3 *dwc = platform_get_drvdata(pdev);
 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
 
-	dwc3_qcom_pipa_vbus_stop(qcom);
 	if (pm_runtime_resume_and_get(qcom->dev) < 0)
 		return;
 
@@ -820,11 +754,6 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
 	ret = dwc3_pm_suspend(&qcom->dwc);
 	if (ret)
 		return ret;
-
-	if (dwc->pipa_gadget_retained) {
-		qcom->pm_suspended = true;
-		return 0;
-	}
 
 	ret = dwc3_qcom_suspend(qcom, wakeup);
 	if (ret)

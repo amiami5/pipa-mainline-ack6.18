@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/extcon.h>
+#include <linux/power_supply.h>
 #include <linux/interconnect.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -84,6 +85,10 @@ struct dwc3_qcom {
 	struct extcon_dev	*host_edev;
 	struct notifier_block	vbus_nb;
 	struct notifier_block	host_nb;
+	struct notifier_block	pipa_psy_nb;
+	struct work_struct	pipa_vbus_work;
+	bool			pipa_psy_registered;
+	int			pipa_vbus_present;
 
 	enum usb_dr_mode	mode;
 	bool			is_suspended;
@@ -129,6 +134,59 @@ static void dwc3_qcom_vbus_override_enable(struct dwc3_qcom *qcom, bool enable)
 		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
 				  UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL);
 	}
+}
+
+/* Fixed-peripheral pipa has no extcon/role-switch VBUS producer. Observe
+ * its real PMIC USB supply instead of leaving the synthetic VBUS asserted.
+ * Notifications may be atomic: resume and MMIO belong in freezable work.
+ */
+static void dwc3_qcom_pipa_vbus_work(struct work_struct *work)
+{
+	struct dwc3_qcom *qcom = container_of(work, struct dwc3_qcom,
+					   pipa_vbus_work);
+	union power_supply_propval val;
+	struct power_supply *psy;
+	struct device *child = &qcom->dwc3->dev;
+	int ret;
+
+	psy = power_supply_get_by_name("usb");
+	if (!psy)
+		return;
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_PRESENT, &val);
+	power_supply_put(psy);
+	if (ret || !!val.intval == qcom->pipa_vbus_present)
+		return;
+
+	/* The parent glue and core must be clocked before changing QSCRATCH. */
+	ret = pm_runtime_resume_and_get(child);
+	if (ret < 0)
+		return;
+	dwc3_qcom_vbus_override_enable(qcom, !!val.intval);
+	qcom->pipa_vbus_present = !!val.intval;
+	dev_info(qcom->dev, "pipa physical VBUS %s\n",
+		 val.intval ? "attached" : "detached");
+	pm_runtime_mark_last_busy(child);
+	pm_runtime_put_autosuspend(child);
+}
+
+static int dwc3_qcom_pipa_psy_notify(struct notifier_block *nb,
+				   unsigned long event, void *data)
+{
+	struct dwc3_qcom *qcom = container_of(nb, struct dwc3_qcom, pipa_psy_nb);
+	struct power_supply *psy = data;
+
+	if (event == PSY_EVENT_PROP_CHANGED && !strcmp(psy->desc->name, "usb"))
+		queue_work(system_freezable_wq, &qcom->pipa_vbus_work);
+	return NOTIFY_OK;
+}
+
+static void dwc3_qcom_pipa_vbus_stop(struct dwc3_qcom *qcom)
+{
+	if (!qcom->pipa_psy_registered)
+		return;
+	power_supply_unreg_notifier(&qcom->pipa_psy_nb);
+	cancel_work_sync(&qcom->pipa_vbus_work);
+	qcom->pipa_psy_registered = false;
 }
 
 static int dwc3_qcom_vbus_notifier(struct notifier_block *nb,
@@ -823,6 +881,22 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 	pm_runtime_forbid(dev);
 
+	if (of_machine_is_compatible("xiaomi,pipa") &&
+	    (qcom->mode == USB_DR_MODE_PERIPHERAL || qcom->mode == USB_DR_MODE_OTG) &&
+	    !qcom->edev) {
+		INIT_WORK(&qcom->pipa_vbus_work, dwc3_qcom_pipa_vbus_work);
+		qcom->pipa_vbus_present = -1;
+		qcom->pipa_psy_nb.notifier_call = dwc3_qcom_pipa_psy_notify;
+		ret = power_supply_reg_notifier(&qcom->pipa_psy_nb);
+		if (ret) {
+			pm_runtime_allow(dev);
+			pm_runtime_disable(dev);
+			goto interconnect_exit;
+		}
+		qcom->pipa_psy_registered = true;
+		queue_work(system_freezable_wq, &qcom->pipa_vbus_work);
+	}
+
 	return 0;
 
 interconnect_exit:
@@ -847,6 +921,7 @@ static void dwc3_qcom_remove(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	int i;
 
+	dwc3_qcom_pipa_vbus_stop(qcom);
 	of_platform_depopulate(&pdev->dev);
 	platform_device_put(qcom->dwc3);
 
@@ -868,6 +943,13 @@ static int __maybe_unused dwc3_qcom_pm_suspend(struct device *dev)
 	struct dwc3_qcom *qcom = dev_get_drvdata(dev);
 	bool wakeup = device_may_wakeup(dev);
 	int ret;
+	struct dwc3 *dwc = platform_get_drvdata(qcom->dwc3);
+
+	/* Child suspend has retained the gadget: leave clocks/ICC/PHY live. */
+	if (dwc && dwc->pipa_gadget_retained) {
+		qcom->pm_suspended = true;
+		return 0;
+	}
 
 	ret = dwc3_qcom_suspend(qcom, wakeup);
 	if (ret)
