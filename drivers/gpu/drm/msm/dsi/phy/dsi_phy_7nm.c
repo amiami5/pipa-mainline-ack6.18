@@ -8,6 +8,7 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
+#include <linux/of.h>
 
 #include "dsi_phy.h"
 #include "dsi.xml.h"
@@ -985,6 +986,24 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
 		DRM_DEV_ERROR(&phy->pdev->dev,
 			      "%s: PHY timing calculation failed\n", __func__);
 		return -EINVAL;
+	}
+
+	/* Xiaomi pipa M82 D-PHY timing table for ~1 GHz link. */
+	if (!phy->cphy_mode &&
+	    (phy->cfg->quirks & DSI_PHY_7NM_QUIRK_V4_1) &&
+	    of_machine_is_compatible("xiaomi,pipa") &&
+	    clk_req->bitclk_rate >= 1000000000UL &&
+	    clk_req->bitclk_rate <= 1020000000UL) {
+		timing->clk_zero = 0x22;
+		timing->clk_prepare = 0x08;
+		timing->clk_trail = 0x09;
+		timing->hs_exit = 0x19;
+		timing->hs_zero = 0x17;
+		timing->hs_prepare = 0x09;
+		timing->hs_trail = 0x09;
+		timing->hs_rqst = 0x09;
+		timing->shared_timings.clk_pre = 0x1c;
+		timing->shared_timings.clk_post = 0x0e;
 	}
 
 	if (dsi_phy_hw_v4_0_is_pll_on(phy))
