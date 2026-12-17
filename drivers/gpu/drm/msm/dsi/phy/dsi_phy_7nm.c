@@ -428,6 +428,13 @@ static void dsi_pll_enable_pll_bias(struct dsi_pll_7nm *pll)
 
 	spin_lock_irqsave(&pll->pll_enable_lock, flags);
 	if (pll->pll_enable_cnt++) {
+		/*
+		 * CRITICAL (6.18 upstream bugfix for Dual-DSI):
+		 * dsi_7nm_phy_enable() sets pll_enable_cnt = 1 without writing
+		 * PLL_SYSTEM_MUXES = 0xc0; ensure it is always programmed here
+		 * so both master and slave PHYs receive PLL clock muxing.
+		 */
+		writel(0xc0, pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
 		spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
 		WARN_ON(pll->pll_enable_cnt == INT_MAX);
 		return;
