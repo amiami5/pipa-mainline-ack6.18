@@ -988,7 +988,12 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
 		return -EINVAL;
 	}
 
-	/* Xiaomi pipa M82 D-PHY timing table for ~1 GHz link. */
+	/*
+	 * CRITICAL ? DO NOT REMOVE (Xiaomi Pad 6 / pipa display):
+	 * The nt36532 Dual-DSI DSC panel requires these exact M82 1 GHz D-PHY
+	 * lane timings (TIMING_CTRL_0..13). Upstream auto-calculated timings
+	 * cause HS lane lock failure (backlight-only black screen).
+	 */
 	if (!phy->cphy_mode &&
 	    (phy->cfg->quirks & DSI_PHY_7NM_QUIRK_V4_1) &&
 	    of_machine_is_compatible("xiaomi,pipa") &&
