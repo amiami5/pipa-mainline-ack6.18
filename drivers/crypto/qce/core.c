@@ -257,11 +257,64 @@ static const struct of_device_id qce_crypto_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, qce_crypto_of_match);
 
+static int qce_crypto_suspend(struct device *dev)
+{
+	struct qce_device *qce = dev_get_drvdata(dev);
+	int ret;
+
+	ret = icc_set_bw(qce->mem_path, 0, 0);
+	if (ret)
+		return ret;
+
+	clk_disable_unprepare(qce->bus);
+	clk_disable_unprepare(qce->iface);
+	clk_disable_unprepare(qce->core);
+
+	return 0;
+}
+
+static int qce_crypto_resume(struct device *dev)
+{
+	struct qce_device *qce = dev_get_drvdata(dev);
+	int ret;
+
+	ret = clk_prepare_enable(qce->core);
+	if (ret)
+		return ret;
+
+	ret = clk_prepare_enable(qce->iface);
+	if (ret)
+		goto err_core;
+
+	ret = clk_prepare_enable(qce->bus);
+	if (ret)
+		goto err_iface;
+
+	ret = icc_set_bw(qce->mem_path, QCE_DEFAULT_MEM_BANDWIDTH,
+			 QCE_DEFAULT_MEM_BANDWIDTH);
+	if (ret)
+		goto err_bus;
+
+	return 0;
+
+err_bus:
+	clk_disable_unprepare(qce->bus);
+err_iface:
+	clk_disable_unprepare(qce->iface);
+err_core:
+	clk_disable_unprepare(qce->core);
+	return ret;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(qce_crypto_pm_ops, qce_crypto_suspend,
+				qce_crypto_resume);
+
 static struct platform_driver qce_crypto_driver = {
 	.probe = qce_crypto_probe,
 	.driver = {
 		.name = KBUILD_MODNAME,
 		.of_match_table = qce_crypto_of_match,
+		.pm = pm_sleep_ptr(&qce_crypto_pm_ops),
 	},
 };
 module_platform_driver(qce_crypto_driver);

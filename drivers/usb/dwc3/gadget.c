@@ -239,6 +239,18 @@ void dwc3_gadget_giveback(struct dwc3_ep *dep, struct dwc3_request *req,
 	req->status = DWC3_REQUEST_STATUS_COMPLETED;
 
 	spin_unlock(&dwc->lock);
+	/*
+	 * Keep the system awake during active gadget transfers (e.g. ADB/MTP
+	 * with screen off) so s2idle doesn't freeze userspace mid-transfer.
+	 */
+	if (status == 0 && dwc->connected) {
+		static unsigned long last_wake;
+
+		if (time_after(jiffies, last_wake + HZ / 2)) {
+			last_wake = jiffies;
+			pm_wakeup_event(dwc->dev, 3000);
+		}
+	}
 	usb_gadget_giveback_request(&dep->endpoint, &req->request);
 	spin_lock(&dwc->lock);
 }

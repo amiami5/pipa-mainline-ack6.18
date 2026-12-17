@@ -321,6 +321,12 @@ static void qcom_cc_clk_regs_configure(struct device *dev, const struct qcom_cc_
 		data->clk_regs_configure(dev, regmap);
 }
 
+static void qcom_cc_sync_state(struct device *dev)
+{
+	of_genpd_sync_state(dev->of_node);
+	clk_sync_state(dev);
+}
+
 int qcom_cc_really_probe(struct device *dev,
 			 const struct qcom_cc_desc *desc, struct regmap *regmap)
 {
@@ -372,6 +378,13 @@ int qcom_cc_really_probe(struct device *dev,
 		goto put_rpm;
 
 	if (desc->gdscs && desc->num_gdscs) {
+		/*
+		 * gdsc_register() installs genpd_sync_state on the driver, which
+		 * makes clk_core_hold_state() hold all boot-enabled clocks until
+		 * sync_state runs. Install a combined callback so both clocks
+		 * and GDSCs release their boot-state votes on sync_state.
+		 */
+		dev_set_drv_sync_state(dev, qcom_cc_sync_state);
 		scd = devm_kzalloc(dev, sizeof(*scd), GFP_KERNEL);
 		if (!scd) {
 			ret = -ENOMEM;

@@ -137,6 +137,8 @@
 };
 
 &cci0 {
+	/* camera.ko cam_cci votes titan_top_gdsc via cam_cpas and has no runtime PM */
+	/delete-property/ power-domains;
 	qcom,cam-res-mgr {
 		compatible = "qcom,cam-res-mgr";
 	};
@@ -213,6 +215,8 @@
 };
 
 &cci1 {
+	/* camera.ko cam_cci votes titan_top_gdsc via cam_cpas and has no runtime PM */
+	/delete-property/ power-domains;
 
 	eeprom_front: qcom,eeprom@1 {
 		cell-index = <1>;
