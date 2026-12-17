@@ -60,6 +60,10 @@ struct msm_kms_funcs {
 	 */
 	void (*enable_commit)(struct msm_kms *kms);
 	void (*disable_commit)(struct msm_kms *kms);
+	/* Optional, guarded in-place refresh update; false uses full modeset. */
+	bool (*try_refresh_commit)(struct msm_kms *kms, struct drm_atomic_state *state);
+	void (*arm_refresh_commit)(struct msm_kms *kms, struct drm_atomic_state *state);
+	void (*finish_refresh_commit)(struct msm_kms *kms);
 
 	/**
 	 * @check_mode_changed:

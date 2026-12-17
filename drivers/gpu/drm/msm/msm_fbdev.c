@@ -107,6 +107,9 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 			sizes->fb_width, sizes->fb_height);
 
 	pitch = align_pitch(sizes->surface_width, sizes->surface_bpp);
+	drm_info(dev, "pipa-fb: surface=%ux%u visible=%ux%u bpp=%u pitch=%u\n",
+		 sizes->surface_width, sizes->surface_height,
+		 sizes->fb_width, sizes->fb_height, sizes->surface_bpp, pitch);
 	fb = msm_alloc_stolen_fb(dev, sizes->surface_width,
 			sizes->surface_height, pitch, format);
 

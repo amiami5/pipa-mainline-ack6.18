@@ -32,6 +32,14 @@ config DRM_MSM
 	help
 	  DRM/KMS driver for MSM/snapdragon.
 
+config DRM_MSM_DISPLAY_ONLY
+	bool "Use MSM DRM for display without its Adreno GPU driver"
+	depends on DRM_MSM
+	help
+	  Register the display/KMS devices without claiming the Adreno GPU,
+	  adding GPU components, or exposing a render node. This allows a
+	  separate GPU driver such as KGSL to own the graphics processor.
+
 config DRM_MSM_GPU_STATE
 	bool
 	depends on DRM_MSM && (DEBUG_FS || DEV_COREDUMP)

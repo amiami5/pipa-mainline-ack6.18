@@ -10,6 +10,7 @@
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
 
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/dma-buf.h>
 #include <linux/of_irq.h>
 #include <linux/pm_opp.h>
@@ -36,6 +37,136 @@
 #include "dpu_plane.h"
 #include "dpu_vbif.h"
 #include "dpu_writeback.h"
+#include "dsi/dsi.h"
+
+
+static bool pipa_dfps = true;
+static bool pipa_dfps_hfp = true;
+static bool pipa_dfps_active_wait = true;
+module_param(pipa_dfps_active_wait, bool, 0600);
+MODULE_PARM_DESC(pipa_dfps_active_wait, "Wait for the pipa active region before refresh kickoff");
+module_param(pipa_dfps_hfp, bool, 0600);
+MODULE_PARM_DESC(pipa_dfps_hfp, "Experimental stock-clock 90/144 porch switching");
+module_param(pipa_dfps, bool, 0600);
+MODULE_PARM_DESC(pipa_dfps, "Experimental pipa constant-clock 60/120 DFPS");
+
+static bool pipa_known_refresh_mode(const struct drm_display_mode *m)
+{
+	if (m->hdisplay != 1800 || m->vdisplay != 2880 ||
+	    m->hsync_end != m->hsync_start + 4 ||
+	    m->htotal != m->hsync_end + 92 ||
+	    m->vsync_end != m->vsync_start + 2 ||
+	    m->vtotal != m->vsync_end + 214)
+		return false;
+	return (m->clock == 785246 && m->hsync_start == 2000 &&
+		(m->vsync_start == 2906 || m->vsync_start == 6028)) ||
+	       (m->clock == 673042 && m->hsync_start == 2298 &&
+		m->vsync_start == 2906) ||
+	       (m->clock == 874198 && m->hsync_start == 1852 &&
+		m->vsync_start == 2906);
+}
+
+static bool dpu_kms_try_refresh_commit(struct msm_kms *kms,
+				     struct drm_atomic_state *state)
+{
+#if IS_ENABLED(CONFIG_DRM_MSM_DSI)
+	struct drm_crtc *crtc, *target = NULL;
+	struct drm_crtc_state *old, *new;
+	struct drm_connector *connector;
+	struct drm_connector_state *conn;
+	struct drm_encoder *encoder = NULL;
+	int i, changed = 0, connectors = 0, from, to;
+	bool extended;
+
+	if (!READ_ONCE(pipa_dfps) || !of_machine_is_compatible("xiaomi,pipa"))
+		return false;
+	for_each_oldnew_crtc_in_state(state, crtc, old, new, i) {
+		if (!drm_atomic_crtc_needs_modeset(new))
+			continue;
+		if (++changed != 1 || !old->active || !new->active ||
+		    new->active_changed || new->connectors_changed ||
+		    old->encoder_mask != new->encoder_mask ||
+		    hweight32(new->encoder_mask) != 1)
+			return false;
+		from = drm_mode_vrefresh(&old->adjusted_mode);
+		to = drm_mode_vrefresh(&new->adjusted_mode);
+		extended = READ_ONCE(pipa_dfps_hfp) && from != to &&
+			pipa_known_refresh_mode(&old->adjusted_mode) &&
+			pipa_known_refresh_mode(&new->adjusted_mode) &&
+			(from == 60 || from == 90 || from == 120 || from == 144) &&
+			(to == 60 || to == 90 || to == 120 || to == 144);
+		if (!extended &&
+		    (!((from == 60 && to == 120) || (from == 120 && to == 60)) ||
+		    old->adjusted_mode.clock != new->adjusted_mode.clock ||
+		    old->adjusted_mode.htotal != new->adjusted_mode.htotal ||
+		    old->adjusted_mode.hsync_start != new->adjusted_mode.hsync_start ||
+		    old->adjusted_mode.hsync_end != new->adjusted_mode.hsync_end))
+			return false;
+		if (old->adjusted_mode.hdisplay != 1800 ||
+		    new->adjusted_mode.hdisplay != 1800 ||
+		    old->adjusted_mode.vdisplay != 2880 ||
+		    new->adjusted_mode.vdisplay != 2880 ||
+		    old->adjusted_mode.flags != new->adjusted_mode.flags)
+			return false;
+		target = crtc;
+		DRM_INFO("pipa-dfps-check: %d->%d planes=%#x->%#x\n",
+			 from, to, old->plane_mask, new->plane_mask);
+	}
+	if (!target)
+		return false;
+	for_each_new_connector_in_state(state, connector, conn, i) {
+		if (conn->crtc != target)
+			continue;
+		if (++connectors != 1 || !conn->best_encoder)
+			return false;
+		encoder = conn->best_encoder;
+	}
+	if (!encoder || !dpu_encoder_can_refresh(encoder, state))
+		return false;
+	return true;
+#else
+	return false;
+#endif
+}
+
+static void dpu_kms_arm_refresh_commit(struct msm_kms *kms,
+				      struct drm_atomic_state *state)
+{
+#if IS_ENABLED(CONFIG_DRM_MSM_DSI)
+	struct drm_connector *connector;
+	struct drm_connector_state *conn;
+	int i;
+
+	for_each_new_connector_in_state(state, connector, conn, i) {
+		struct drm_crtc *crtc = conn->crtc;
+		struct drm_crtc_state *old;
+		int from, to;
+
+		if (!crtc || !drm_atomic_crtc_needs_modeset(crtc->state))
+			continue;
+		drm_crtc_wait_one_vblank(crtc);
+		old = drm_atomic_get_old_crtc_state(state, crtc);
+		from = drm_mode_vrefresh(&old->adjusted_mode);
+		to = drm_mode_vrefresh(&crtc->state->adjusted_mode);
+		if (WARN_ON(msm_dsi_manager_refresh_timing(&crtc->state->adjusted_mode,
+			from == 90 || from == 144 || to == 90 || to == 144)))
+			return;
+		if (READ_ONCE(pipa_dfps_active_wait) &&
+		    dpu_encoder_pipa_wait_active(conn->best_encoder, &old->adjusted_mode))
+			DRM_ERROR("pipa-dfps: active wait failed before kickoff\n");
+		dpu_encoder_refresh_timing(conn->best_encoder, crtc->state, conn);
+		DRM_INFO("pipa-dfps: in-place %u Hz, arm immediately before kickoff\n",
+			 drm_mode_vrefresh(&crtc->state->adjusted_mode));
+	}
+#endif
+}
+
+static void dpu_kms_finish_refresh_commit(struct msm_kms *kms)
+{
+#if IS_ENABLED(CONFIG_DRM_MSM_DSI)
+	msm_dsi_manager_finish_refresh();
+#endif
+}
 
 #define CREATE_TRACE_POINTS
 #include "dpu_trace.h"
@@ -52,7 +183,7 @@
 #define DPU_DEBUGFS_DIR "msm_dpu"
 #define DPU_DEBUGFS_HWMASKNAME "hw_log_mask"
 
-bool dpu_use_virtual_planes;
+bool dpu_use_virtual_planes = IS_ENABLED(CONFIG_DRM_MSM_DISPLAY_ONLY);
 module_param(dpu_use_virtual_planes, bool, 0);
 
 static int dpu_kms_hw_init(struct msm_kms *kms);
@@ -1077,6 +1208,9 @@ static const struct msm_kms_funcs kms_funcs = {
 	.irq_uninstall   = dpu_core_irq_uninstall,
 	.irq             = dpu_core_irq,
 	.enable_commit   = dpu_kms_enable_commit,
+	.try_refresh_commit = dpu_kms_try_refresh_commit,
+	.arm_refresh_commit = dpu_kms_arm_refresh_commit,
+	.finish_refresh_commit = dpu_kms_finish_refresh_commit,
 	.disable_commit  = dpu_kms_disable_commit,
 	.check_mode_changed = dpu_kms_check_mode_changed,
 	.flush_commit    = dpu_kms_flush_commit,

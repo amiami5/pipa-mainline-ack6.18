@@ -834,6 +834,7 @@ EXPORT_SYMBOL(drm_ioctl_kernel);
 long drm_ioctl(struct file *filp,
 	      unsigned int cmd, unsigned long arg)
 {
+	static atomic_t pipa_composer_ioctl_logs = ATOMIC_INIT(0);
 	struct drm_file *file_priv = filp->private_data;
 	struct drm_device *dev;
 	const struct drm_ioctl_desc *ioctl = NULL;
@@ -916,6 +917,12 @@ long drm_ioctl(struct file *filp,
 		retcode = -EFAULT;
 
       err_i1:
+	if (IS_ENABLED(CONFIG_DRM_MSM_DISPLAY_ONLY) &&
+	    !strncmp(current->comm, "vendor.qti.hard", 15) &&
+	    (retcode || nr != DRM_IOCTL_NR(DRM_IOCTL_MODE_GETPROPERTY)) &&
+	    atomic_inc_return(&pipa_composer_ioctl_logs) <= 512)
+		pr_info("pipa-composer-ioctl: pid=%d cmd=%#x ret=%d\n",
+			task_pid_nr(current), cmd, retcode);
 	if (!ioctl)
 		drm_dbg_core(dev,
 			     "invalid ioctl: comm=\"%s\", pid=%d, dev=0x%lx, auth=%d, cmd=0x%02x, nr=0x%02x\n",

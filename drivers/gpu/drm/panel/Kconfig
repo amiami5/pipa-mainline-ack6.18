@@ -1171,4 +1171,11 @@ config DRM_PANEL_XINPENG_XPP055C272
 	  Say Y here if you want to enable support for the Xinpeng
 	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
 	  system interfaces.
+config DRM_PANEL_NOVATEK_NT36532
+	tristate "Xiaomi pipa Novatek NT36532 panel"
+	depends on OF && DRM_MIPI_DSI && BACKLIGHT_CLASS_DEVICE
+	select DRM_DISPLAY_DSC_HELPER
+	help
+	  Dual DSI DSC panel used by Xiaomi Pad 6. Initial ACK bring-up driver.
+
 endmenu

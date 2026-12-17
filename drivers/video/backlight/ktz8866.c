@@ -13,6 +13,8 @@
 #include <linux/of.h>
 #include <linux/regmap.h>
 
+#include "ktz8866-pipa.h"
+
 #define DEFAULT_BRIGHTNESS 1500
 #define MAX_BRIGHTNESS 2047
 #define REG_MAX 0x15
@@ -47,6 +49,7 @@ struct ktz8866 {
 	struct i2c_client *client;
 	struct regmap *regmap;
 	bool led_on;
+	bool pipa;
 	struct gpio_desc *enable_gpio;
 };
 
@@ -59,7 +62,11 @@ static const struct regmap_config ktz8866_regmap_config = {
 static int ktz8866_write(struct ktz8866 *ktz, unsigned int reg,
 			 unsigned int val)
 {
-	return regmap_write(ktz->regmap, reg, val);
+	int ret = regmap_write(ktz->regmap, reg, val);
+
+	if (ret)
+		dev_err(&ktz->client->dev, "write reg %#x failed: %d\n", reg, ret);
+	return ret;
 }
 
 static int ktz8866_update_bits(struct ktz8866 *ktz, unsigned int reg,
@@ -71,7 +78,22 @@ static int ktz8866_update_bits(struct ktz8866 *ktz, unsigned int reg,
 static int ktz8866_backlight_update_status(struct backlight_device *backlight_dev)
 {
 	struct ktz8866 *ktz = bl_get_data(backlight_dev);
-	unsigned int brightness = backlight_get_brightness(backlight_dev);
+	unsigned int requested = backlight_get_brightness(backlight_dev);
+	unsigned int brightness = requested;
+	unsigned int enable, lsb, msb;
+	int ret;
+
+	/* Match pipa's 4.19 HBM-enabled logical range and chip-code mapping. */
+	if (ktz->pipa) {
+		unsigned int index;
+
+		brightness = min(brightness, 4095U);
+		if (brightness <= 2047)
+			index = brightness * 1700 / 2047;
+		else
+			index = (brightness - 2048) * (2047 - 1700) / 2047 + 1700;
+		brightness = pipa_bl_level_remap[index];
+	}
 
 	if (!ktz->led_on && brightness > 0) {
 		ktz8866_update_bits(ktz, BL_EN, BL_EN_BIT, BL_EN_BIT);
@@ -84,6 +106,38 @@ static int ktz8866_backlight_update_status(struct backlight_device *backlight_de
 	/* Set brightness */
 	ktz8866_write(ktz, BL_BRT_LSB, brightness & 0x7);
 	ktz8866_write(ktz, BL_BRT_MSB, (brightness >> 3) & 0xFF);
+	ret = regmap_read(ktz->regmap, BL_EN, &enable);
+	if (!ret)
+		ret = regmap_read(ktz->regmap, BL_BRT_LSB, &lsb);
+	if (!ret)
+		ret = regmap_read(ktz->regmap, BL_BRT_MSB, &msb);
+	if (ret)
+		dev_err(&ktz->client->dev, "backlight readback failed: %d\n", ret);
+	else
+		dev_info(&ktz->client->dev,
+			 "pipa-backlight: requested=%u enable=%#x brightness=%u power=%u state=%#x\n",
+			 requested, enable, (msb << 3) | (lsb & 7),
+			 backlight_dev->props.power, backlight_dev->props.state);
+	/* Read only: retain raw values rather than guessing fault meanings. */
+	{
+		static const unsigned int regs[] = {
+			DEVICE_ID, BL_CFG1, BL_CFG2, LCD_BIAS_CFG1,
+			LCD_BIAS_CFG2, LCD_BIAS_CFG3, LCD_BOOST_CFG,
+			OUTP_CFG, OUTN_CFG, FLAG,
+		};
+		unsigned int value;
+		int i;
+
+		for (i = 0; i < ARRAY_SIZE(regs); i++) {
+			ret = regmap_read(ktz->regmap, regs[i], &value);
+			if (ret)
+				dev_err(&ktz->client->dev,
+					"pipa-backlight: reg=%#x error=%d\n", regs[i], ret);
+			else
+				dev_info(&ktz->client->dev,
+					 "pipa-backlight: reg=%#x value=%#x\n", regs[i], value);
+		}
+	}
 
 	return 0;
 }
@@ -96,6 +150,7 @@ static const struct backlight_ops ktz8866_backlight_ops = {
 static void ktz8866_init(struct ktz8866 *ktz)
 {
 	unsigned int val = 0;
+
 
 	if (!of_property_read_u32(ktz->client->dev.of_node, "current-num-sinks", &val))
 		ktz8866_write(ktz, BL_EN, BIT(val) - 1);
@@ -136,6 +191,7 @@ static int ktz8866_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	ktz->client = client;
+	ktz->pipa = of_machine_is_compatible("xiaomi,pipa");
 	ktz->regmap = devm_regmap_init_i2c(client, &ktz8866_regmap_config);
 	if (IS_ERR(ktz->regmap))
 		return dev_err_probe(&client->dev, PTR_ERR(ktz->regmap), "failed to init regmap\n");
@@ -153,11 +209,14 @@ static int ktz8866_probe(struct i2c_client *client)
 
 	memset(&props, 0, sizeof(props));
 	props.type = BACKLIGHT_RAW;
-	props.max_brightness = MAX_BRIGHTNESS;
-	props.brightness = DEFAULT_BRIGHTNESS;
+	props.max_brightness = ktz->pipa ? 4095 : MAX_BRIGHTNESS;
+	props.brightness = ktz->pipa ? 307 : DEFAULT_BRIGHTNESS;
 	props.scale = BACKLIGHT_SCALE_LINEAR;
 
-	backlight_dev = devm_backlight_device_register(&client->dev, "ktz8866-backlight",
+	/* The pipa vendor Light HAL discovers this standard panel name. */
+	backlight_dev = devm_backlight_device_register(&client->dev,
+			ktz->pipa ?
+			"panel0-backlight" : "ktz8866-backlight",
 					&client->dev, ktz, &ktz8866_backlight_ops, &props);
 	if (IS_ERR(backlight_dev))
 		return dev_err_probe(&client->dev, PTR_ERR(backlight_dev),

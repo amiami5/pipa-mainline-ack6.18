@@ -1265,6 +1265,84 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
 	}
 }
 
+bool dpu_encoder_can_refresh(struct drm_encoder *encoder,
+			     struct drm_atomic_state *state)
+{
+	struct dpu_encoder_virt *enc = to_dpu_encoder_virt(encoder);
+	struct msm_drm_private *priv = encoder->dev->dev_private;
+	struct dpu_kms *kms = to_dpu_kms(priv->kms);
+	struct dpu_global_state *global = dpu_kms_get_existing_global_state(kms);
+	struct dpu_hw_blk *pp[MAX_CHANNELS_PER_ENC];
+	struct dpu_hw_blk *ctl[MAX_CHANNELS_PER_ENC];
+	int npp, nctl, i;
+
+	if (IS_ERR_OR_NULL(global) || !encoder->crtc || enc->disp_info.intf_type != INTF_DSI ||
+	    enc->num_phys_encs != 2)
+		return false;
+	npp = dpu_rm_get_assigned_resources(&kms->rm, global, encoder->crtc,
+		DPU_HW_BLK_PINGPONG, pp, ARRAY_SIZE(pp));
+	nctl = dpu_rm_get_assigned_resources(&kms->rm, global, encoder->crtc,
+		DPU_HW_BLK_CTL, ctl, ARRAY_SIZE(ctl));
+	if (npp != enc->num_phys_encs || !nctl)
+		return false;
+	for (i = 0; i < enc->num_phys_encs; i++) {
+		struct dpu_encoder_phys *phys = enc->phys_encs[i];
+		int ci = (nctl == 1) ? 0 : i;
+
+		if (ci >= nctl || !phys->ops.refresh_timing ||
+		    phys->enable_state != DPU_ENC_ENABLED ||
+		    phys->hw_pp != to_dpu_hw_pingpong(pp[i]) ||
+		    phys->hw_ctl != to_dpu_hw_ctl(ctl[ci]))
+			return false;
+	}
+	return true;
+}
+
+int dpu_encoder_pipa_wait_active(struct drm_encoder *encoder,
+		const struct drm_display_mode *old_mode)
+{
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(encoder);
+	struct dpu_encoder_phys *phys = dpu_enc->cur_master;
+	u32 first, last;
+	int line, retry;
+
+	if (!phys || !phys->ops.get_line_count)
+		return -EOPNOTSUPP;
+	first = old_mode->vtotal - old_mode->vsync_start +
+		old_mode->vsync_end - old_mode->vsync_start;
+	last = first + old_mode->vdisplay - old_mode->vdisplay / 4;
+	for (retry = 0; retry < 160; retry++) {
+		line = phys->ops.get_line_count(phys);
+		if (line < 0)
+			return line;
+		if (line > first && line < last) {
+			DRM_INFO("pipa-dfps: active window line=%d range=%u..%u polls=%d\n",
+				line, first, last, retry);
+			return 0;
+		}
+		usleep_range(200, 300);
+	}
+	DRM_ERROR("pipa-dfps: active window timeout range=%u..%u\n", first, last);
+	return -ETIMEDOUT;
+}
+
+void dpu_encoder_refresh_timing(struct drm_encoder *encoder,
+			       struct drm_crtc_state *crtc_state,
+			       struct drm_connector_state *conn_state)
+{
+	struct dpu_encoder_virt *enc = to_dpu_encoder_virt(encoder);
+	int i;
+
+	dpu_encoder_virt_atomic_mode_set(encoder, crtc_state, conn_state);
+	for (i = 0; i < enc->num_phys_encs; i++) {
+		struct dpu_encoder_phys *phys = enc->phys_encs[i];
+
+		phys->ops.refresh_timing(phys);
+		phys->hw_ctl->ops.update_pending_flush_intf(phys->hw_ctl,
+			phys->hw_intf->idx);
+	}
+}
+
 static void _dpu_encoder_virt_enable_helper(struct drm_encoder *drm_enc)
 {
 	struct dpu_encoder_virt *dpu_enc = NULL;
@@ -1852,6 +1930,15 @@ void dpu_encoder_trigger_kickoff_pending(struct drm_encoder *drm_enc)
 		    disp_info->is_cmd_mode
 		    && ctl->ops.trigger_pending)
 			ctl->ops.trigger_pending(ctl);
+	}
+	/* Both bonded interfaces may share a CTL: clear all before re-arming. */
+	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
+		phys = dpu_enc->phys_encs[i];
+		if (phys->refresh_pending) {
+			phys->hw_ctl->ops.update_pending_flush_intf(phys->hw_ctl,
+				phys->hw_intf->idx);
+			phys->refresh_pending = false;
+		}
 	}
 }
 

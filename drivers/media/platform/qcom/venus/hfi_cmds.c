@@ -1334,6 +1334,13 @@ pkt_session_set_property_6xx(struct hfi_session_set_property_pkt *pkt,
 		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*cq);
 		break;
 	}
+	case HFI_PROPERTY_CONFIG_VENC_VBV_HRD_BUF_SIZE: {
+		u32 *in = pdata, *size = prop_data;
+
+		*size = *in;
+		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*size);
+		break;
+	}
 	case HFI_PROPERTY_PARAM_WORK_ROUTE: {
 		struct hfi_video_work_route *in = pdata, *wr = prop_data;
 

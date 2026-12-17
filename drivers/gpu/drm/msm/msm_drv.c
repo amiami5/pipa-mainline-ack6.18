@@ -265,6 +265,13 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 	return 0;
 }
 
+
+int enable_preemption = 0;
+struct msm_gpu *adreno_load_gpu(struct drm_device *dev)
+{
+	return NULL;
+}
+
 static int msm_open(struct drm_device *dev, struct drm_file *file)
 {
 	/* For now, load gpu on open.. to avoid the requirement of having
@@ -854,7 +861,7 @@ static const struct drm_driver msm_driver = {
 	.ioctls             = msm_ioctls,
 	.num_ioctls         = ARRAY_SIZE(msm_ioctls),
 	.fops               = &fops,
-	.name               = "msm",
+	.name               = IS_ENABLED(CONFIG_DRM_MSM_DISPLAY_ONLY) ? "msm_drm" : "msm",
 	.desc               = "MSM Snapdragon DRM",
 	.major              = MSM_VERSION_MAJOR,
 	.minor              = MSM_VERSION_MINOR,
@@ -1010,6 +1017,9 @@ static int add_gpu_components(struct device *dev,
 {
 	struct device_node *np;
 
+	if (IS_ENABLED(CONFIG_DRM_MSM_DISPLAY_ONLY))
+		return 0;
+
 	np = of_find_matching_node(NULL, msm_gpu_match);
 	if (!np)
 		return 0;
@@ -1123,7 +1133,8 @@ static int __init msm_drm_register(void)
 	msm_dsi_register();
 	msm_hdmi_register();
 	msm_dp_register();
-	adreno_register();
+	if (!IS_ENABLED(CONFIG_DRM_MSM_DISPLAY_ONLY))
+		adreno_register();
 	msm_mdp4_register();
 	msm_mdss_register();
 
@@ -1137,7 +1148,8 @@ static void __exit msm_drm_unregister(void)
 	msm_mdp4_unregister();
 	msm_dp_unregister();
 	msm_hdmi_unregister();
-	adreno_unregister();
+	if (!IS_ENABLED(CONFIG_DRM_MSM_DISPLAY_ONLY))
+		adreno_unregister();
 	msm_dsi_unregister();
 	msm_mdp_unregister();
 	msm_dpu_unregister();
