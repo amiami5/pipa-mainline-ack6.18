@@ -627,6 +627,11 @@ static void ath11k_pci_aspm_disable(struct ath11k_pci *ab_pci)
 
 static void ath11k_pci_aspm_restore(struct ath11k_pci *ab_pci)
 {
+	if (ab_pci->ab->hw_rev == ATH11K_HW_QCA6390_HW20) {
+		clear_bit(ATH11K_PCI_ASPM_RESTORE, &ab_pci->flags);
+		return;
+	}
+
 	if (test_and_clear_bit(ATH11K_PCI_ASPM_RESTORE, &ab_pci->flags))
 		pcie_capability_clear_and_set_word(ab_pci->pdev, PCI_EXP_LNKCTL,
 						   PCI_EXP_LNKCTL_ASPMC,
@@ -1253,8 +1258,11 @@ static __maybe_unused int ath11k_pci_pm_resume(struct device *dev)
 	}
 
 	ret = ath11k_core_resume(ab);
-	if (ret)
-		ath11k_warn(ab, "failed to resume core: %d\n", ret);
+	if (ret) {
+		ath11k_warn(ab, "failed to resume core: %d, scheduling recovery\n", ret);
+		queue_work(ab->workqueue_aux, &ab->reset_work);
+		return 0;
+	}
 
 	return ret;
 }

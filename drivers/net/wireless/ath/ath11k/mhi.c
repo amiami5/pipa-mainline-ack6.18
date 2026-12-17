@@ -489,7 +489,11 @@ int ath11k_mhi_resume(struct ath11k_pci *ab_pci)
 	 * are not in M3 state but they are functional. So just ignore
 	 * the MHI state while resuming.
 	 */
+	u32 saved_timeout = ab_pci->mhi_ctrl->timeout_ms;
+
+	ab_pci->mhi_ctrl->timeout_ms = min_t(u32, saved_timeout, 4000);
 	ret = mhi_pm_resume_force(ab_pci->mhi_ctrl);
+	ab_pci->mhi_ctrl->timeout_ms = saved_timeout;
 	if (ret) {
 		ath11k_warn(ab, "failed to resume mhi: %d", ret);
 		return ret;
