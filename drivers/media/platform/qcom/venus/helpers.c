@@ -609,6 +609,8 @@ static u32 to_hfi_raw_fmt(u32 v4l2_fmt)
 		return HFI_COLOR_FORMAT_YUV420_TP10_UBWC;
 	case V4L2_PIX_FMT_P010:
 		return HFI_COLOR_FORMAT_P010;
+	case V4L2_PIX_FMT_RGBA32:
+		return HFI_COLOR_FORMAT_RGBA8888;
 	default:
 		break;
 	}
@@ -942,6 +944,14 @@ int venus_helper_set_profile_level(struct venus_inst *inst, u32 profile, u32 lev
 }
 EXPORT_SYMBOL_GPL(venus_helper_set_profile_level);
 
+static u32 get_framesize_raw_rgba8888(u32 width, u32 height)
+{
+	u32 stride = ALIGN(width * 4, 256);
+	u32 sclines = ALIGN(height, 2);
+
+	return ALIGN(stride * sclines, SZ_4K);
+}
+
 static u32 get_framesize_raw_nv12(u32 width, u32 height)
 {
 	u32 y_stride, uv_stride, y_plane;
@@ -1072,6 +1082,8 @@ u32 venus_helper_get_framesz_raw(u32 hfi_fmt, u32 width, u32 height)
 		return get_framesize_raw_p010_ubwc(width, height);
 	case HFI_COLOR_FORMAT_YUV420_TP10_UBWC:
 		return get_framesize_raw_yuv420_tp10_ubwc(width, height);
+	case HFI_COLOR_FORMAT_RGBA8888:
+		return get_framesize_raw_rgba8888(width, height);
 	default:
 		return 0;
 	}
@@ -1851,11 +1863,17 @@ int venus_helper_set_stride(struct venus_inst *inst,
 	struct hfi_uncompressed_plane_actual_info plane_actual_info;
 
 	plane_actual_info.buffer_type = HFI_BUFFER_INPUT;
-	plane_actual_info.num_planes = 2;
-	plane_actual_info.plane_format[0].actual_stride = width;
-	plane_actual_info.plane_format[0].actual_plane_buffer_height = height;
-	plane_actual_info.plane_format[1].actual_stride = width;
-	plane_actual_info.plane_format[1].actual_plane_buffer_height = height / 2;
+	if (inst->fmt_out && inst->fmt_out->pixfmt == V4L2_PIX_FMT_RGBA32) {
+		plane_actual_info.num_planes = 1;
+		plane_actual_info.plane_format[0].actual_stride = ALIGN(width * 4, 256);
+		plane_actual_info.plane_format[0].actual_plane_buffer_height = height;
+	} else {
+		plane_actual_info.num_planes = 2;
+		plane_actual_info.plane_format[0].actual_stride = width;
+		plane_actual_info.plane_format[0].actual_plane_buffer_height = height;
+		plane_actual_info.plane_format[1].actual_stride = width;
+		plane_actual_info.plane_format[1].actual_plane_buffer_height = height / 2;
+	}
 
 	return hfi_session_set_property(inst, ptype, &plane_actual_info);
 }

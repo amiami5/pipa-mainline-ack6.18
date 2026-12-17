@@ -37,6 +37,11 @@ static const struct venus_format venc_formats[] = {
 		.num_planes = 1,
 		.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE,
 	},
+	[VENUS_FMT_RGBA32] = {
+		.pixfmt = V4L2_PIX_FMT_RGBA32,
+		.num_planes = 1,
+		.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE,
+	},
 	[VENUS_FMT_H264] = {
 		.pixfmt = V4L2_PIX_FMT_H264,
 		.num_planes = 1,
@@ -197,8 +202,13 @@ venc_try_fmt_common(struct venus_inst *inst, struct v4l2_format *f)
 	pixmp->height = clamp(pixmp->height, frame_height_min(inst),
 			      frame_height_max(inst));
 
-	pixmp->width = ALIGN(pixmp->width, 128);
-	pixmp->height = ALIGN(pixmp->height, 32);
+	if (pixmp->pixelformat == V4L2_PIX_FMT_RGBA32) {
+		pixmp->width = ALIGN(pixmp->width, 64);
+		pixmp->height = ALIGN(pixmp->height, 2);
+	} else {
+		pixmp->width = ALIGN(pixmp->width, 128);
+		pixmp->height = ALIGN(pixmp->height, 32);
+	}
 
 	pixmp->width = ALIGN(pixmp->width, 2);
 	pixmp->height = ALIGN(pixmp->height, 2);
@@ -213,8 +223,12 @@ venc_try_fmt_common(struct venus_inst *inst, struct v4l2_format *f)
 					     pixmp->height);
 	pfmt[0].sizeimage = max(ALIGN(pfmt[0].sizeimage, SZ_4K), sizeimage);
 
-	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
-		pfmt[0].bytesperline = ALIGN(pixmp->width, 128);
+	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+		if (pixmp->pixelformat == V4L2_PIX_FMT_RGBA32)
+			pfmt[0].bytesperline = ALIGN(pixmp->width * 4, 256);
+		else
+			pfmt[0].bytesperline = ALIGN(pixmp->width, 128);
+	}
 	else
 		pfmt[0].bytesperline = 0;
 

@@ -122,6 +122,7 @@ enum venus_fmt {
 	VENUS_FMT_MPEG2			= 11,
 	VENUS_FMT_H263			= 12,
 	VENUS_FMT_XVID			= 13,
+	VENUS_FMT_RGBA32		= 14,
 };
 
 struct venus_format {
