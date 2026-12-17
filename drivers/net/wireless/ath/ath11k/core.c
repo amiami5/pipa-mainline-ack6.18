@@ -1306,6 +1306,8 @@ static int ath11k_core_resume_default(struct ath11k_base *ab)
 			return ret;
 		}
 	}
+	/* Re-push scan channel list to cold-booted firmware so DFS channels survive suspend. */
+	ath11k_reg_update_chan_list(ar, true);
 
 	ret = ath11k_dp_rx_pktlog_start(ab);
 	if (ret)
