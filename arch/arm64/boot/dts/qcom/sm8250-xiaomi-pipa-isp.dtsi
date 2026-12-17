@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* E404 Kona full IFE0/1 resources; ACK genpd replaces GDSC regulators. */
+&soc {
+	qcom,cam-isp {
+		compatible = "qcom,cam-isp";
+		arch-compat = "ife";
+		status = "ok";
+	};
+
+	cam_csid0: qcom,csid0@acb5200 {
+		qcom,pipa-genpd;
+		power-domains = <&camcc IFE_0_GDSC>;
+		cell-index = <0>;
+		compatible = "qcom,csid480";
+		reg-names = "csid";
+		reg = <0 0xacb5200 0 0x1000>;
+		reg-cam-base = <0xb5200>;
+		interrupt-names = "csid";
+		interrupts = <GIC_SPI 464 IRQ_TYPE_EDGE_RISING>;
+		clock-names =
+			"ife_csid_clk_src",
+			"ife_csid_clk",
+			"cphy_rx_clk_src",
+			"ife_cphy_rx_clk",
+			"ife_clk_src",
+			"ife_clk",
+			"ife_0_areg",
+			"ife_0_ahb",
+			"ife_axi_clk";
+		clocks =
+			<&camcc CAM_CC_IFE_0_CSID_CLK_SRC>,
+			<&camcc CAM_CC_IFE_0_CSID_CLK>,
+			<&camcc CAM_CC_CPHY_RX_CLK_SRC>,
+			<&camcc CAM_CC_IFE_0_CPHY_RX_CLK>,
+			<&camcc CAM_CC_IFE_0_CLK_SRC>,
+			<&camcc CAM_CC_IFE_0_CLK>,
+			<&camcc CAM_CC_IFE_0_AREG_CLK>,
+			<&camcc CAM_CC_IFE_0_AHB_CLK>,
+			<&camcc CAM_CC_IFE_0_AXI_CLK>;
+		clock-rates =
+			<400000000 0 400000000 0 350000000 0 100000000 0 0>,
+			<400000000 0 400000000 0 475000000 0 200000000 0 0>,
+			<400000000 0 400000000 0 576000000 0 300000000 0 0>,
+			<400000000 0 400000000 0 720000000 0 400000000 0 0>;
+		clock-cntl-level = "lowsvs", "svs", "svs_l1", "turbo";
+		src-clock-name = "ife_csid_clk_src";
+		clock-control-debugfs = "true";
+		status = "ok";
+	};
+
+	cam_vfe0: qcom,ife0@acb4000 {
+		qcom,pipa-genpd;
+		power-domains = <&camcc IFE_0_GDSC>;
+		cell-index = <0>;
+		compatible = "qcom,vfe480";
+		reg-names = "ife", "cam_camnoc";
+		reg = <0 0xacb4000 0 0xd000>,
+			<0 0xac42000 0 0x8000>;
+		reg-cam-base = <0xb4000 0x42000>;
+		interrupt-names = "ife";
+		interrupts = <GIC_SPI 465 IRQ_TYPE_EDGE_RISING>;
+		clock-names =
+			"ife_0_ahb",
+			"ife_0_areg",
+			"ife_clk_src",
+			"ife_clk",
+			"ife_axi_clk";
+		clocks =
+			<&camcc CAM_CC_IFE_0_AHB_CLK>,
+			<&camcc CAM_CC_IFE_0_AREG_CLK>,
+			<&camcc CAM_CC_IFE_0_CLK_SRC>,
+			<&camcc CAM_CC_IFE_0_CLK>,
+			<&camcc CAM_CC_IFE_0_AXI_CLK>;
+		clock-rates =
+			<0 100000000 350000000 0 0>,
+			<0 200000000 475000000 0 0>,
+			<0 300000000 576000000 0 0>,
+			<0 400000000 720000000 0 0>;
+		clock-cntl-level = "lowsvs", "svs", "svs_l1", "turbo";
+		src-clock-name = "ife_clk_src";
+		scl-clk-names = "ife_0_areg";
+		clock-control-debugfs = "true";
+		clock-names-option =  "ife_dsp_clk";
+		clocks-option = <&camcc CAM_CC_IFE_0_DSP_CLK>;
+		clock-rates-option = <720000000>;
+		ubwc-static-cfg = <0x1026 0x1036>;
+		status = "ok";
+	};
+
+	cam_csid1: qcom,csid1@acc4200 {
+		qcom,pipa-genpd;
+		power-domains = <&camcc IFE_1_GDSC>;
+		cell-index = <1>;
+		compatible = "qcom,csid480";
+		reg-names = "csid";
+		reg = <0 0xacc4200 0 0x1000>;
+		reg-cam-base = <0xc4200>;
+		interrupt-names = "csid";
+		interrupts = <GIC_SPI 466 IRQ_TYPE_EDGE_RISING>;
+		clock-names =
+			"ife_csid_clk_src",
+			"ife_csid_clk",
+			"cphy_rx_clk_src",
+			"ife_cphy_rx_clk",
+			"ife_clk_src",
+			"ife_clk",
+			"ife_1_areg",
+			"ife_1_ahb",
+			"ife_axi_clk";
+		clocks =
+			<&camcc CAM_CC_IFE_1_CSID_CLK_SRC>,
+			<&camcc CAM_CC_IFE_1_CSID_CLK>,
+			<&camcc CAM_CC_CPHY_RX_CLK_SRC>,
+			<&camcc CAM_CC_IFE_1_CPHY_RX_CLK>,
+			<&camcc CAM_CC_IFE_1_CLK_SRC>,
+			<&camcc CAM_CC_IFE_1_CLK>,
+			<&camcc CAM_CC_IFE_1_AREG_CLK>,
+			<&camcc CAM_CC_IFE_1_AHB_CLK>,
+			<&camcc CAM_CC_IFE_1_AXI_CLK>;
+		clock-rates =
+			<400000000 0 400000000 0 350000000 0 100000000 0 0>,
+			<400000000 0 400000000 0 475000000 0 200000000 0 0>,
+			<400000000 0 400000000 0 576000000 0 300000000 0 0>,
+			<400000000 0 400000000 0 720000000 0 400000000 0 0>;
+		clock-cntl-level = "lowsvs", "svs", "svs_l1", "turbo";
+		src-clock-name = "ife_csid_clk_src";
+		clock-control-debugfs = "true";
+		status = "ok";
+	};
+
+	cam_vfe1: qcom,ife1@acc3000 {
+		qcom,pipa-genpd;
+		power-domains = <&camcc IFE_1_GDSC>;
+		cell-index = <1>;
+		compatible = "qcom,vfe480";
+		reg-names = "ife", "cam_camnoc";
+		reg = <0 0xacc3000 0 0xd000>,
+			<0 0xac42000 0 0x8000>;
+		reg-cam-base = <0xc3000 0x42000>;
+		interrupt-names = "ife";
+		interrupts = <GIC_SPI 467 IRQ_TYPE_EDGE_RISING>;
+		clock-names =
+			"ife_1_ahb",
+			"ife_1_areg",
+			"ife_clk_src",
+			"ife_clk",
+			"ife_axi_clk";
+		clocks =
+			<&camcc CAM_CC_IFE_1_AHB_CLK>,
+			<&camcc CAM_CC_IFE_1_AREG_CLK>,
+			<&camcc CAM_CC_IFE_1_CLK_SRC>,
+			<&camcc CAM_CC_IFE_1_CLK>,
+			<&camcc CAM_CC_IFE_1_AXI_CLK>;
+		clock-rates =
+			<0 100000000 350000000 0 0>,
+			<0 200000000 475000000 0 0>,
+			<0 300000000 576000000 0 0>,
+			<0 400000000 720000000 0 0>;
+		clock-cntl-level = "lowsvs", "svs", "svs_l1", "turbo";
+		src-clock-name = "ife_clk_src";
+		scl-clk-names = "ife_1_areg";
+		clock-control-debugfs = "true";
+		clock-names-option =  "ife_dsp_clk";
+		clocks-option = <&camcc CAM_CC_IFE_1_DSP_CLK>;
+		clock-rates-option = <720000000>;
+		ubwc-static-cfg = <0x1026 0x1036>;
+		status = "ok";
+	};
+
+};

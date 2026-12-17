@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* QCA6390 RC0, GPIO20/21 and rails checked against E404 kona/pipa. */
+/ {
+	qca6390-pmu {
+		compatible = "qcom,qca6390-pmu";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pipa_wlan_en_state>;
+		vddaon-supply = <&vreg_s6a_0p95>;
+		vddpmu-supply = <&vreg_s6a_0p95>;
+		vddrfa0p95-supply = <&vreg_s5a_1p9>;
+		vddrfa1p3-supply = <&vreg_s8c_1p35>;
+		vddrfa1p9-supply = <&vreg_s5a_1p9>;
+		vddpcie1p3-supply = <&vreg_s8c_1p35>;
+		vddpcie1p9-supply = <&vreg_s5a_1p9>;
+		vddio-supply = <&vreg_s4a_1p8>;
+		wlan-enable-gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+
+		regulators {
+			pipa_wcn_rfacmn: ldo0 { regulator-name = "pipa_wcn_rfacmn"; };
+			pipa_wcn_aon: ldo1 { regulator-name = "pipa_wcn_aon"; };
+			pipa_wcn_wlcx: ldo2 { regulator-name = "pipa_wcn_wlcx"; };
+			pipa_wcn_wlmx: ldo3 { regulator-name = "pipa_wcn_wlmx"; };
+			ldo4 { regulator-name = "pipa_wcn_btcmx"; };
+			pipa_wcn_rfa0p8: ldo5 { regulator-name = "pipa_wcn_rfa0p8"; };
+			pipa_wcn_rfa1p2: ldo6 { regulator-name = "pipa_wcn_rfa1p2"; };
+			pipa_wcn_rfa1p7: ldo7 { regulator-name = "pipa_wcn_rfa1p7"; };
+			pipa_wcn_pcie0p9: ldo8 { regulator-name = "pipa_wcn_pcie0p9"; };
+			pipa_wcn_pcie1p8: ldo9 { regulator-name = "pipa_wcn_pcie1p8"; };
+		};
+	};
+};
+
+&pcieport0 {
+	wifi@0 {
+		compatible = "pci17cb,1101";
+		reg = <0x10000 0 0 0 0>;
+		vddrfacmn-supply = <&pipa_wcn_rfacmn>;
+		vddaon-supply = <&pipa_wcn_aon>;
+		vddwlcx-supply = <&pipa_wcn_wlcx>;
+		vddwlmx-supply = <&pipa_wcn_wlmx>;
+		vddrfa0p8-supply = <&pipa_wcn_rfa0p8>;
+		vddrfa1p2-supply = <&pipa_wcn_rfa1p2>;
+		vddrfa1p7-supply = <&pipa_wcn_rfa1p7>;
+		vddpcie0p9-supply = <&pipa_wcn_pcie0p9>;
+		vddpcie1p8-supply = <&pipa_wcn_pcie1p8>;
+	};
+};
+
+&tlmm {
+	pipa_bt_en_state: pipa-bt-en-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <16>;
+		output-low;
+		bias-pull-up;
+	};
+
+	pipa_wlan_en_state: pipa-wlan-en-state {
+		pins = "gpio20";
+		function = "gpio";
+		drive-strength = <16>;
+		output-low;
+		bias-pull-up;
+	};
+};

@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* Pipa live 4.19 DT: NU1665@41, hall GPIO136/138, active low. */
+&i2c8 {
+	status = "okay";
+	clock-frequency = <100000>;
+
+	pen-charger@41 {
+		compatible = "nuvolta,rx1665";
+		reg = <0x41>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pipa_pen_hall_default &pipa_pen_power_default>;
+		tx-gpios = <&tlmm 47 GPIO_ACTIVE_HIGH>;
+		boost-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
+		hall3-gpios = <&tlmm 136 GPIO_ACTIVE_LOW>;
+		hall4-gpios = <&tlmm 138 GPIO_ACTIVE_LOW>;
+	};
+};
+
+&tlmm {
+	pipa_pen_power_default: pen-power-default-state {
+		pins = "gpio47", "gpio22";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-low;
+	};
+	pipa_pen_hall_default: pen-hall-default-state {
+		pins = "gpio136", "gpio138";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		input-enable;
+	};
+};

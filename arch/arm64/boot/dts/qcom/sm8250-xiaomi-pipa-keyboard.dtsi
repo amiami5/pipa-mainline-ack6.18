@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* Pipa factory 4.19 DT: PogoPin keyboard/touchpad controller GPIOs */
+/ {
+	xiaomi_keyboard: xiaomi_keyboard {
+		compatible = "xiaomi,keyboard";
+		pinctrl-names = "pm_kb_active", "pm_kb_suspend";
+		pinctrl-0 = <&xiaomi_keyboard_active>;
+		pinctrl-1 = <&xiaomi_keyboard_suspend>;
+		xiaomi-keyboard,rst-gpios = <&tlmm 141 GPIO_ACTIVE_HIGH>;
+		xiaomi-keyboard,in-irq-gpios = <&tlmm 83 GPIO_ACTIVE_HIGH>;
+		xiaomi-keyboard,vdd-gpios = <&tlmm 127 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+	};
+};
+
+&tlmm {
+	xiaomi_keyboard_active: xiaomi-keyboard-active-state {
+		pins = "gpio155";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	xiaomi_keyboard_suspend: xiaomi-keyboard-suspend-state {
+		pins = "gpio155";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};

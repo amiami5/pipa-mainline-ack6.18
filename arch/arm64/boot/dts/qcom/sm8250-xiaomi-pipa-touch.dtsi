@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* SPI4, IRQ39 and firmware variants checked against E404 pipa. */
+&qup_spi4_cs_gpio {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&qup_spi4_data_clk {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&spi4 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_spi4_data_clk &qup_spi4_cs_gpio>;
+	cs-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
+
+	touchscreen@0 {
+		compatible = "novatek,NVT-ts-spi";
+		reg = <0>;
+		spi-max-frequency = <19200000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pipa_touch_irq_active>;
+		novatek,irq-gpio = <&tlmm 39 0x2001>;
+		novatek,swrst-n8-addr = <0x03f0fe>;
+		novatek,pen-support;
+		novatek,wgp-stylus;
+		panel = <&panel>;
+		firmware-name-csot = "novatek/nt36532_csot.bin";
+		firmware-name-tianma = "novatek/nt36532_tianma.bin";
+	};
+};
+
+/* Match stock ts_active IRQ bias; do not change the reset GPIO owner. */
+&tlmm {
+	pipa_touch_irq_active: pipa-touch-irq-active-state {
+		pins = "gpio39";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+};

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Board NTC routing from pipa 4.19; processed ADC5 values are milli-Celsius. */
+/ {
+	pipa_cpu_ntc: cpu-board-thermal-sensor {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&pm8150_adc ADC5_AMUX_THM1_100K_PU>;
+		io-channel-names = "sensor-channel";
+	};
+	pipa_quiet_ntc: quiet-board-thermal-sensor {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&pm8150_adc ADC5_AMUX_THM2_100K_PU>;
+		io-channel-names = "sensor-channel";
+	};
+	pipa_wifi_ntc: wifi-board-thermal-sensor {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&pm8150l_adc ADC5_AMUX_THM1_100K_PU>;
+		io-channel-names = "sensor-channel";
+	};
+	pipa_charger_ntc: charger-board-thermal-sensor {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&pm8150b_adc ADC5_AMUX_THM1_100K_PU>;
+		io-channel-names = "sensor-channel";
+	};
+	thermal-zones {
+		cpu_therm {
+			polling-delay = <0>;
+			polling-delay-passive = <0>;
+			thermal-sensors = <&pipa_cpu_ntc>;
+		};
+		quiet_therm {
+			polling-delay = <0>;
+			polling-delay-passive = <0>;
+			thermal-sensors = <&pipa_quiet_ntc>;
+		};
+		wifi_therm {
+			polling-delay = <0>;
+			polling-delay-passive = <0>;
+			thermal-sensors = <&pipa_wifi_ntc>;
+		};
+		charger_therm0 {
+			polling-delay = <0>;
+			polling-delay-passive = <0>;
+			thermal-sensors = <&pipa_charger_ntc>;
+		};
+	};
+};
+
+&pm8150_adc {
+	channel@4d {
+		reg = <ADC5_AMUX_THM1_100K_PU>;
+		label = "cpu_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+	};
+	channel@4e {
+		reg = <ADC5_AMUX_THM2_100K_PU>;
+		label = "quiet_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+	};
+};
+
+&pm8150l_gpios {
+	pipa_wifi_therm_default: wifi-therm-default-state {
+		pins = "gpio5";
+		bias-high-impedance;
+	};
+};
+
+&pm8150l_adc {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pipa_wifi_therm_default>;
+	channel@4d {
+		reg = <ADC5_AMUX_THM1_100K_PU>;
+		label = "wifi_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+	};
+};
+
+&pm8150b_adc {
+	channel@4d {
+		reg = <ADC5_AMUX_THM1_100K_PU>;
+		label = "charger_therm0";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+	};
+};

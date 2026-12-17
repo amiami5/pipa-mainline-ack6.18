@@ -6,12 +6,98 @@
 /dts-v1/;
 
 #include <dt-bindings/arm/qcom,ids.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
 #include <dt-bindings/phy/phy.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/usb/pd.h>
 #include "sm8250.dtsi"
 #include "pm8150.dtsi"
 #include "pm8150b.dtsi"
 #include "pm8150l.dtsi"
+#include "pm8009.dtsi"
+#include "sm8250-xiaomi-pipa-camera.dtsi"
+#include "sm8250-xiaomi-pipa-isp.dtsi"
+#include "sm8250-xiaomi-pipa-icp.dtsi"
+#include "sm8250-xiaomi-pipa-cci.dtsi"
+
+/* Downstream Spectra control-plane devices; CAMSS remains disabled. */
+&soc {
+	cam-request-manager {
+		compatible = "qcom,cam-req-mgr";
+	};
+
+	cam-sync {
+		compatible = "qcom,cam-sync";
+	};
+
+	cam-smmu {
+		compatible = "qcom,msm-cam-smmu";
+		cam-secure {
+			compatible = "qcom,msm-cam-smmu-cb";
+			label = "cam-secure";
+			cam-smmu-label = "cam-secure";
+			qcom,secure-cb;
+		};
+
+		/* Modern CDM driver looks up the label without the cell index. */
+		cpas-cdm {
+			compatible = "qcom,msm-cam-smmu-cb";
+			iommus = <&apps_smmu 0x20c0 0x400>,
+				 <&apps_smmu 0x24c0 0x400>;
+			label = "cpas-cdm";
+			cam-smmu-label = "cpas-cdm";
+			qcom,iommu-dma-addr-pool = <0x07400000 0xd8c00000>;
+			iova-mem-map {
+				iova-mem-region-io {
+					iova-region-name = "io";
+					iova-region-start = <0x07400000>;
+					iova-region-len = <0xd8c00000>;
+					iova-region-id = <3>;
+				};
+			};
+		};
+
+		/* E404 Kona full IFE stream IDs and non-secure IO window. */
+		ife {
+			compatible = "qcom,msm-cam-smmu-cb";
+			iommus = <&apps_smmu 0x800 0x400>,
+				 <&apps_smmu 0x801 0x400>,
+				 <&apps_smmu 0x840 0x400>,
+				 <&apps_smmu 0x841 0x400>,
+				 <&apps_smmu 0xc00 0x400>,
+				 <&apps_smmu 0xc01 0x400>,
+				 <&apps_smmu 0xc40 0x400>,
+				 <&apps_smmu 0xc41 0x400>;
+			label = "ife";
+			cam-smmu-label = "ife";
+			qcom,iommu-dma-addr-pool = <0x07400000 0xd8c00000>;
+			iova-mem-map {
+				iova-mem-region-io {
+					iova-region-name = "io";
+					iova-region-start = <0x07400000>;
+					iova-region-len = <0xd8c00000>;
+					iova-region-id = <3>;
+				};
+			};
+		};
+	};
+};
+
+/* E404 pipa uses PM8150L channel 0 (one-based channel 1 upstream). */
+&pm8150l_flash {
+	status = "okay";
+
+	pipa_camera_flash_led: led-0 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		led-sources = <1>;
+		led-max-microamp = <300000>;
+		flash-max-microamp = <500000>;
+		flash-max-timeout-us = <1280000>;
+	};
+};
 
 /*
  * Delete following upstream (sm8250.dtsi) reserved
@@ -23,16 +109,52 @@
 /delete-node/ &spss_mem;
 /delete-node/ &xbl_aop_mem;
 
+/* SM8250-AC: EPSS supplies the voltage; retain the top SM8250 bus votes. */
+&cpu7_opp_table {
+	opp-3187200000 {
+		opp-hz = /bits/ 64 <3187200000>;
+		opp-peak-kBps = <8368000 51609600>;
+	};
+};
+
 / {
 
 	model = "Xiaomi Pad 6";
 	compatible = "xiaomi,pipa", "qcom,sm8250";
 
 	chassis-type = "tablet";
-
-	/* required for bootloader to select correct board */
 	qcom,msm-id = <QCOM_ID_SM8250 0x20001>; /* SM8250 v2.1 */
 	qcom,board-id = <0x34 0>;
+
+	aliases {
+		serial0 = &uart6;
+	};
+
+	/* E404 xiaomi-sm8250-common.dtsi QCA6390 power wiring. */
+	bt_qca6390 {
+		compatible = "qca,qca6390";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pipa_bt_en_state>;
+		qca,bt-reset-gpio = <&tlmm 21 0>;
+		qca,bt-sw-ctrl-gpio = <&tlmm 124 0>;
+		qca,bt-vdd-aon-supply = <&vreg_s6a_0p95>;
+		qca,bt-vdd-dig-supply = <&vreg_s6a_0p95>;
+		qca,bt-vdd-rfa1-supply = <&vreg_s5a_1p9>;
+		qca,bt-vdd-rfa2-supply = <&vreg_s8c_1p35>;
+		qca,bt-vdd-asd-supply = <&vreg_l16a_3p0>;
+		qca,bt-vdd-aon-voltage-level = <950000 952000>;
+		qca,bt-vdd-dig-voltage-level = <950000 952000>;
+		qca,bt-vdd-rfa1-voltage-level = <2000000 2000000>;
+		qca,bt-vdd-rfa2-voltage-level = <1350000 1352000>;
+		qca,bt-vdd-asd-voltage-level = <3024000 3304000>;
+		qca,bt-vdd-asd-current-level = <10000>;
+	};
+
+	/* E404 kona IMEM base + restart_reason offset 0x65c. */
+	restart-reason@146bf65c {
+		compatible = "qcom,msm-imem-restart_reason";
+		reg = <0 0x146bf65c 0 4>;
+	};
 
 	chosen {
 		#address-cells = <2>;
@@ -49,12 +171,89 @@
 		};
 	};
 
-	battery: battery {
+	firmware {
+		android {
+			compatible = "android,firmware";
+
+			vbmeta {
+				compatible = "android,vbmeta";
+				parts = "vbmeta,boot,system,system_ext,product,vendor,odm,dtbo";
+			};
+
+			fstab {
+				compatible = "android,fstab";
+
+				system {
+					compatible = "android,system";
+					dev = "system";
+					type = "erofs";
+					mnt_flags = "ro";
+					fsmgr_flags = "wait,slotselect,logical,first_stage_mount";
+				};
+
+				system_ext {
+					compatible = "android,system_ext";
+					dev = "system_ext";
+					type = "erofs";
+					mnt_flags = "ro";
+					fsmgr_flags = "wait,slotselect,logical,first_stage_mount";
+				};
+
+				product {
+					compatible = "android,product";
+					dev = "product";
+					type = "erofs";
+					mnt_flags = "ro";
+					fsmgr_flags = "wait,slotselect,logical,first_stage_mount";
+				};
+
+				vendor {
+					compatible = "android,vendor";
+					dev = "vendor";
+					type = "erofs";
+					mnt_flags = "ro";
+					fsmgr_flags = "wait,slotselect,logical,first_stage_mount";
+				};
+
+				vendor_dlkm {
+					compatible = "android,vendor_dlkm";
+					dev = "vendor_dlkm";
+					type = "erofs";
+					mnt_flags = "ro";
+					fsmgr_flags = "wait,slotselect,logical,first_stage_mount";
+				};
+
+				odm {
+					compatible = "android,odm";
+					dev = "odm";
+					type = "erofs";
+					mnt_flags = "ro";
+					fsmgr_flags = "wait,slotselect,logical,first_stage_mount";
+				};
+
+				metadata {
+					compatible = "android,metadata";
+					dev = "/dev/block/by-name/metadata";
+					type = "ext4";
+					mnt_flags = "noatime,nosuid,nodev,discard";
+					fsmgr_flags = "wait,check,formattable,wrappedkey,first_stage_mount";
+				};
+			};
+		};
+	};
+
+	battery_l: battery-l {
 		compatible = "simple-battery";
-		charge-full-design-microamp-hours = <8840000>;
-		energy-full-design-microwatt-hours = <34300000>;
-		voltage-min-design-microvolt = <3400000>;
-		voltage-max-design-microvolt = <4370000>;
+		voltage-min-design-microvolt = <3870000>;
+		energy-full-design-microwatt-hours = <16700000>;
+		charge-full-design-microamp-hours = <4420000>;
+	};
+
+	battery_r: battery-r {
+		compatible = "simple-battery";
+		voltage-min-design-microvolt = <3870000>;
+		energy-full-design-microwatt-hours = <16700000>;
+		charge-full-design-microamp-hours = <4420000>;
 	};
 
 	bl_vddpos_5p5: bl-vddpos-regulator {
@@ -84,6 +283,24 @@
 
 		pinctrl-0 = <&vol_up_n>;
 		pinctrl-names = "default";
+
+		hall-lid {
+			label = "hall_key";
+			gpios = <&tlmm 110 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			debounce-interval = <300>;
+			wakeup-source;
+		};
+
+		hall-tablet-mode {
+			label = "hall_key1";
+			gpios = <&tlmm 121 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_TABLET_MODE>;
+			debounce-interval = <300>;
+			wakeup-source;
+		};
 
 		key-vol-up {
 			label = "Volume Up";
@@ -143,19 +360,80 @@
 			no-map;
 		};
 
+		user_contig_mem: user-contig-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x00000000 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		qseecom_mem: qseecom-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x00000000 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1400000>;
+		};
+
+		qseecom_ta_mem: qseecom-ta-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x00000000 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
 		ramoops@b0000000 {
 			compatible = "ramoops";
 			reg = <0x0 0xb0000000 0x0 0x400000>;
-			record-size = <0x1000>;
+			record-size = <0x100000>;
 			console-size = <0x200000>;
-			ecc-size = <16>;
+			pmsg-size = <0x100000>;
+			/* Also retain logs when Android requests an orderly reboot. */
+			max-reason = <4>;
 			no-map;
 		};
+	};
+
+	ufs_ice: crypto@1d90000 {
+		compatible = "qcom,sm8250-inline-crypto-engine",
+			     "qcom,inline-crypto-engine";
+		reg = <0 0x01d90000 0 0x8000>;
+		clocks = <&gcc GCC_UFS_PHY_ICE_CORE_CLK>;
+		clock-names = "core";
+		power-domains = <&gcc UFS_PHY_GDSC>;
+	};
+};
+
+&soc {
+	qseecom@82400000 {
+		compatible = "qcom,qseecom";
+		reg = <0x0 0x82400000 0x0 0x3a00000>;
+		reg-names = "secapp-region";
+		memory-region = <&qseecom_mem>;
+		qseecom_mem = <&qseecom_mem>;
+		qseecom_ta_mem = <&qseecom_ta_mem>;
+		user_contig_mem = <&user_contig_mem>;
+		qcom,hlos-num-ce-hw-instances = <1>;
+		qcom,hlos-ce-hw-instance = <0>;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,disk-encrypt-pipe-pair = <2>;
+		qcom,support-fde;
+		qcom,no-clock-support;
+		qcom,fde-key-size;
+		qcom,appsbl-qseecom-support;
+		qcom,commonlib64-loaded-by-uefi;
+		qcom,qsee-reentrancy-support = <2>;
+	};
+
+	tee-shared-memory-bridge {
+		compatible = "qcom,tee-shared-memory-bridge";
 	};
 };
 
 &adsp {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/adsp.mbn";
+	firmware-name = "adsp.mdt";
 	status = "okay";
 };
 
@@ -267,7 +545,12 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		/* L15 & L16 are unused. */
+		vreg_l16a_3p0: ldo16 {
+			regulator-name = "vreg_l16a_3p0";
+			regulator-min-microvolt = <3024000>;
+			regulator-max-microvolt = <3304000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
 
 		vreg_l17a_3p0: ldo17 {
 			regulator-name = "vreg_l17a_3p0";
@@ -287,7 +570,7 @@
 		};
 	};
 
-	regulators-1 {
+	pipa_pm8150l_regulators: regulators-1 {
 		compatible = "qcom,pm8150l-rpmh-regulators";
 		qcom,pmic-id = "c";
 
@@ -399,10 +682,67 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 	};
+
+	regulators-2 {
+		compatible = "qcom,pm8009-rpmh-regulators";
+		qcom,pmic-id = "f";
+
+		vdd-s1-supply = <&vph_pwr>;
+		vdd-s2-supply = <&vreg_bob>;
+		vdd-l2-supply = <&vreg_s8c_1p35>;
+		vdd-l5-l6-supply = <&vreg_bob>;
+		vdd-l7-supply = <&vreg_s4a_1p8>;
+
+		vreg_s1f_1p2: smps1 {
+			regulator-name = "vreg_s1f_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1300000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_s2f_0p5: smps2 {
+			regulator-name = "vreg_s2f_0p5";
+			regulator-min-microvolt = <512000>;
+			regulator-max-microvolt = <1100000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* L1 is unused. */
+
+		vreg_l2f_1p3: ldo2 {
+			regulator-name = "vreg_l2f_1p3";
+			regulator-min-microvolt = <1056000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* L3 & L4 are unused. */
+
+		vreg_l5f_2p8: ldo5 {
+			regulator-name = "vreg_l5f_2p85";
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l6f_2p8: ldo6 {
+			regulator-name = "vreg_l6f_2p8";
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l7f_1p8: ldo7 {
+			regulator-name = "vreg_l7f_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
 };
 
 &cdsp {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/cdsp.mbn";
+	firmware-name = "cdsp.mdt";
 	status = "okay";
 };
 
@@ -427,8 +767,155 @@
 
 	zap-shader {
 		memory-region = <&gpu_mem>;
-		firmware-name = "qcom/sm8250/xiaomi/pipa/a650_zap.mbn";
+		firmware-name = "a650_zap.mdt";
 	};
+};
+
+&i2c0 {
+	clock-frequency = <400000>;
+	/* Disabled in E404 pipa: do not probe inherited fuel-gauge buses. */
+	status = "disabled";
+
+	fuel-gauge@55 {
+		compatible = "ti,bq27z561";
+		reg = <0x55>;
+		monitored-battery = <&battery_r>;
+	};
+};
+
+/* E404 bus addresses, reset pins and logical sound channels. */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	pipa_spk1: speaker-amp@36 {
+		compatible = "awinic,aw88261";
+		reg = <0x36>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&tlmm 144 GPIO_ACTIVE_LOW>;
+		awinic,audio-channel = <1>;
+		firmware-name = "aw882xx_acf.bin";
+	};
+
+	pipa_spk2: speaker-amp@37 {
+		compatible = "awinic,aw88261";
+		reg = <0x37>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&tlmm 62 GPIO_ACTIVE_LOW>;
+		awinic,audio-channel = <2>;
+		firmware-name = "aw882xx_acf.bin";
+	};
+};
+
+&i2c3 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	pipa_spk0: speaker-amp@34 {
+		compatible = "awinic,aw88261";
+		reg = <0x34>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&tlmm 6 GPIO_ACTIVE_LOW>;
+		awinic,audio-channel = <0>;
+		firmware-name = "aw882xx_acf.bin";
+	};
+
+	pipa_spk3: speaker-amp@35 {
+		compatible = "awinic,aw88261";
+		reg = <0x35>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
+		awinic,audio-channel = <3>;
+		firmware-name = "aw882xx_acf.bin";
+	};
+};
+
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+};
+
+&q6afedai {
+	dai@56 {
+		reg = <TERTIARY_TDM_RX_0>;
+		qcom,tdm-sync-mode = <0>;
+		qcom,tdm-sync-src = <1>;
+		qcom,tdm-data-out = <0>;
+		qcom,tdm-invert-sync = <1>;
+		qcom,tdm-data-delay = <1>;
+		qcom,tdm-data-align = <0>;
+	};
+};
+
+&tlmm {
+	pipa_tdm: pipa-tdm-state {
+		clock-pins {
+			pins = "gpio133";
+			function = "mi2s2_sck";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		frame-pins {
+			pins = "gpio135";
+			function = "mi2s2_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data-pins {
+			pins = "gpio137";
+			function = "mi2s2_data1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+};
+
+&sound {
+	compatible = "xiaomi,pipa-sndcard";
+	model = "kona-mtp-snd-card";
+	pinctrl-names = "default";
+	pinctrl-0 = <&pipa_tdm>;
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+		cpu { sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>; };
+	};
+
+	/* Q6ASM clients are indexed by frontend, not by PCM direction. */
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu { sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>; };
+	};
+
+	speaker-dai-link {
+		link-name = "Tertiary TDM Playback";
+		cpu { sound-dai = <&q6afedai TERTIARY_TDM_RX_0>; };
+		platform { sound-dai = <&q6routing>; };
+		codec { sound-dai = <&pipa_spk0>, <&pipa_spk1>, <&pipa_spk2>, <&pipa_spk3>; };
+	};
+
+	microphone-dai-link {
+		link-name = "Digital Microphone Capture";
+		cpu { sound-dai = <&q6afedai VA_CODEC_DMA_TX_0>; };
+		platform { sound-dai = <&q6routing>; };
+		codec { sound-dai = <&vamacro 0>; };
+	};
+};
+
+/* E404 handset-mic selects DMIC1 on LPASS LPI GPIO6/7. */
+&lpass_tlmm {
+	status = "okay";
+};
+
+&vamacro {
+	status = "okay";
+	qcom,dmic-sample-rate = <2400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&dmic01_active>;
 };
 
 &i2c11 {
@@ -448,8 +935,90 @@
 	};
 };
 
+&i2c13 {
+	clock-frequency = <400000>;
+	/* QUP13 defaults to GPIO36/37; GPIO36 is the panel buck enable. */
+	status = "disabled";
+
+	fuel-gauge@55 {
+		compatible = "ti,bq27z561";
+		reg = <0x55>;
+		monitored-battery = <&battery_l>;
+	};
+};
+
+&spmi_bus {
+	pmic@2 {
+		fuel-gauge@4000 {
+			compatible = "xiaomi,pipa-pm8150b-fg-monitor";
+			reg = <0x4000>;
+			interrupts = <0x2 0x13 0x4 IRQ_TYPE_EDGE_BOTH>;
+			interrupt-names = "usb-plugin";
+			phys = <&usb_1_hsphy>;
+			phy-names = "usb-detect";
+			io-channels = <&pm8150b_adc ADC5_BAT_THERM_100K_PU>,
+				      <&pm8150b_adc ADC5_GPIO3_100K_PU>,
+				      <&pm8150b_adc ADC5_USB_IN_V_16>,
+				      <&pm8150b_adc ADC5_USB_IN_I>,
+				      <&pm8150b_adc ADC5_AMUX_THM3_100K_PU>,
+				      <&pm8150b_adc ADC5_CHG_TEMP>;
+			io-channel-names = "batt-therm", "batt-slave-therm",
+					   "usb-voltage", "usb-current",
+					   "conn-therm", "chg-temp";
+		};
+	};
+};
+
+&pm8150b_adc {
+	channel@9 {
+		reg = <ADC5_CHG_TEMP>;
+		label = "charger_temperature";
+		qcom,pre-scaling = <1 1>;
+	};
+	channel@4f {
+		reg = <ADC5_AMUX_THM3_100K_PU>;
+		label = "connector_temperature";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+	};
+	channel@7 {
+		reg = <ADC5_USB_IN_I>;
+		label = "usb_in_current_sense";
+		qcom,pre-scaling = <1 1>;
+	};
+	/* SMB5 USB input monitor, ADC5 channel has an internal 1:16 divider.
+	 * Expose the measured input independently of battery voltage/USB limits.
+	 */
+	channel@8 {
+		reg = <ADC5_USB_IN_V_16>;
+		label = "usb_in_voltage";
+		qcom,pre-scaling = <1 16>;
+	};
+
+	channel@4a {
+		reg = <ADC5_BAT_THERM_100K_PU>;
+		label = "batt_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+	};
+	channel@54 {
+		reg = <ADC5_GPIO3_100K_PU>;
+		label = "batt_slave_temp";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+	};
+};
+
 &pcie0 {
 	status = "okay";
+};
+
+&uart6 {
+	status = "okay";
+	uart-has-rtscts;
 };
 
 &pcie0_phy {
@@ -466,11 +1035,6 @@
 		input-enable;
 		bias-pull-up;
 	};
-};
-
-&pon {
-	mode-bootloader = <0x2>;
-	mode-recovery = <0x1>;
 };
 
 &pon_pwrkey {
@@ -495,7 +1059,7 @@
 };
 
 &slpi {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/slpi.mbn";
+	firmware-name = "slpi.mdt";
 	status = "okay";
 };
 
@@ -503,8 +1067,66 @@
 	status = "okay";
 };
 
+/* Fixed5V/9V sink contracts, at most18W (below the requested33W limit).
+ * SMB input remains500mA until a guarded ramp, capped at1.5A for now.
+ * TCPM probe verifies the inherited9V-capable input window/FSW first.
+ * USB data remains the existing fixed peripheral path for this trial.
+ */
+&pm8150b_vbus {
+	regulator-min-microamp = <500000>;
+	regulator-max-microamp = <3000000>;
+	status = "okay";
+};
+
+&pm8150b_typec {
+	vdd-pdphy-supply = <&vreg_l2a_3p1>;
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+		power-role = "dual";
+		try-power-role = "sink";
+		data-role = "dual";
+		self-powered;
+		op-sink-microwatt = <7500000>;
+		source-pdos = <PDO_FIXED(5000, 1500,
+					 PDO_FIXED_DUAL_ROLE |
+					 PDO_FIXED_USB_COMM |
+					 PDO_FIXED_DATA_SWAP)>;
+		sink-pdos = <PDO_FIXED(5000, 3000,
+				       PDO_FIXED_DUAL_ROLE |
+				       PDO_FIXED_USB_COMM |
+				       PDO_FIXED_DATA_SWAP)
+			     PDO_FIXED(9000, 3000, 0)>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				pm8150b_hs_in: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs_out>;
+				};
+			};
+		};
+	};
+};
+
+&pm8150b_vbus {
+	regulator-min-microamp = <500000>;
+	regulator-max-microamp = <1500000>;
+	status = "okay";
+};
+
 &usb_1_dwc3 {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	usb-role-switch;
+};
+
+&usb_1_dwc3_hs_out {
+	remote-endpoint = <&pm8150b_hs_in>;
 };
 
 &usb_1_hsphy {
@@ -521,6 +1143,7 @@
 };
 
 &ufs_mem_hc {
+	qcom,ice = <&ufs_ice>;
 	vcc-supply = <&vreg_l17a_3p0>;
 	vcc-max-microamp = <800000>;
 	vccq-supply = <&vreg_l6a_1p2>;
@@ -537,6 +1160,41 @@
 };
 
 &venus {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/venus.mbn";
+	firmware-name = "venus.mdt";
 	status = "okay";
 };
+
+&venus_opp_table {
+	opp-507000000 {
+		opp-hz = /bits/ 64 <507000000>;
+		required-opps = <&rpmhpd_opp_svs_l1>,
+				<&rpmhpd_opp_svs_l1>;
+	};
+
+	opp-549000000 {
+		opp-hz = /bits/ 64 <549000000>;
+		required-opps = <&rpmhpd_opp_svs_l1>,
+				<&rpmhpd_opp_nom>;
+	};
+
+	opp-666000000 {
+		opp-hz = /bits/ 64 <666000000>;
+		required-opps = <&rpmhpd_opp_svs_l1>,
+				<&rpmhpd_opp_nom>;
+	};
+};
+
+#include "sm8250-xiaomi-pipa-kgsl.dtsi"
+#include "sm8250-xiaomi-pipa-display.dtsi"
+#include "sm8250-xiaomi-pipa-touch.dtsi"
+#include "sm8250-xiaomi-pipa-wifi.dtsi"
+#include "sm8250-xiaomi-pipa-audio.dtsi"
+#include "sm8250-xiaomi-pipa-sensors.dtsi"
+#include "sm8250-xiaomi-pipa-phy.dtsi"
+#include "sm8250-xiaomi-pipa-jpeg.dtsi"
+#include "sm8250-xiaomi-pipa-board-thermals.dtsi"
+
+#include "sm8250-xiaomi-pipa-pen.dtsi"
+#include "sm8250-xiaomi-pipa-keyboard.dtsi"
+
+#include "sm8250-xiaomi-pipa-abl-ovf.dtsi"

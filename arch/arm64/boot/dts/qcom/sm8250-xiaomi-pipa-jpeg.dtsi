@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* E404 Kona JPEG register/IRQ/clock/SID topology; ACK genpd ownership. */
+&soc {
+	qcom,cam-jpeg {
+		compatible = "qcom,cam-jpeg";
+		compat-hw-name = "qcom,jpegenc", "qcom,jpegdma";
+		num-jpeg-enc = <1>;
+		num-jpeg-dma = <1>;
+		status = "okay";
+	};
+
+	qcom,jpegenc@ac53000 {
+		compatible = "qcom,cam_jpeg_enc";
+		cell-index = <0>;
+		reg = <0 0xac53000 0 0x4000>;
+		reg-names = "jpege_hw";
+		reg-cam-base = <0x53000>;
+		interrupts = <GIC_SPI 474 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "jpeg";
+		qcom,pipa-genpd;
+		power-domains = <&camcc TITAN_TOP_GDSC>;
+		clock-names = "jpegenc_clk_src", "jpegenc_clk";
+		clocks = <&camcc CAM_CC_JPEG_CLK_SRC>, <&camcc CAM_CC_JPEG_CLK>;
+		clock-rates = <600000000 0>;
+		src-clock-name = "jpegenc_clk_src";
+		clock-cntl-level = "nominal";
+		status = "okay";
+	};
+
+	qcom,jpegdma@ac57000 {
+		compatible = "qcom,cam_jpeg_dma";
+		cell-index = <0>;
+		reg = <0 0xac57000 0 0x4000>;
+		reg-names = "jpegdma_hw";
+		reg-cam-base = <0x57000>;
+		interrupts = <GIC_SPI 475 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "jpegdma";
+		qcom,pipa-genpd;
+		power-domains = <&camcc TITAN_TOP_GDSC>;
+		clock-names = "jpegdma_clk_src", "jpegdma_clk";
+		clocks = <&camcc CAM_CC_JPEG_CLK_SRC>, <&camcc CAM_CC_JPEG_CLK>;
+		clock-rates = <600000000 0>;
+		src-clock-name = "jpegdma_clk_src";
+		clock-cntl-level = "nominal";
+		status = "okay";
+	};
+
+	cam-smmu {
+		msm_cam_smmu_jpeg {
+			compatible = "qcom,msm-cam-smmu-cb";
+			iommus = <&apps_smmu 0x2040 0x400>, <&apps_smmu 0x2440 0x400>;
+			label = "jpeg";
+			cam-smmu-label = "jpeg";
+			qcom,iommu-dma-addr-pool = <0x7400000 0xd8c00000>;
+			iova-mem-map {
+				iova-mem-region-io {
+					iova-region-name = "io";
+					iova-region-start = <0x7400000>;
+					iova-region-len = <0xd8c00000>;
+					iova-region-id = <3>;
+					status = "okay";
+				};
+			};
+		};
+	};
+};
