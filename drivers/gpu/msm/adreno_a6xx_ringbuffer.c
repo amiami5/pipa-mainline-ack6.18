@@ -276,13 +276,6 @@ int a6xx_ringbuffer_addcmds(struct adreno_device *adreno_dev,
 	if (drawctxt)
 		drawctxt->internal_timestamp = rb->timestamp;
 
-	/*
-	 * if APRIV is enabled we assume all submissions are run with protected
-	 * mode off
-	 */
-	if (ADRENO_FEATURE(adreno_dev, ADRENO_APRIV))
-		flags &= ~F_NOTPROTECTED;
-
 	cmds = adreno_ringbuffer_allocspace(rb, size);
 	if (IS_ERR(cmds))
 		return PTR_ERR(cmds);
