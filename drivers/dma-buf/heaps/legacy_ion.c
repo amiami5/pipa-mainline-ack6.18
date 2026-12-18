@@ -12,10 +12,14 @@
 #include <linux/uaccess.h>
 #include <uapi/linux/ion.h>
 
+/* Legacy ION_IOC_FREE ioctl number (struct ion_handle_data { int handle; }) */
+#define PIPA_ION_IOC_FREE	_IOWR('I', 1, int)
+
 static const struct ion_heap_data pipa_ion_heaps[] = {
 	{ .name = "qsecom_ta", .heap_id = 19 },
 	{ .name = "qsecom", .heap_id = 27 },
 	{ .name = "system", .heap_id = 25 },
+	{ .name = "adsp", .heap_id = 22 },
 };
 
 static long pipa_ion_alloc(void __user *argp)
@@ -31,15 +35,18 @@ static long pipa_ion_alloc(void __user *argp)
 	    data.flags & ~1U)
 		return -EINVAL;
 	for (i = 0; i < ARRAY_SIZE(pipa_ion_heaps); i++) {
-		if (data.heap_id_mask == BIT(pipa_ion_heaps[i].heap_id)) {
+		if (data.heap_id_mask & BIT(pipa_ion_heaps[i].heap_id)) {
 			name = pipa_ion_heaps[i].name;
 			break;
 		}
 	}
 	if (!name)
 		return -EINVAL;
+	/* Map adsp heap (22) to system/system-uncached dma-buf heap. */
+	if (data.heap_id_mask & BIT(22))
+		name = (data.flags & 1) ? "system" : "system-uncached";
 	/* Qualcomm ION bit 0 selects cached memory for the system heap. */
-	if (data.heap_id_mask == BIT(25) && !(data.flags & 1))
+	else if ((data.heap_id_mask & BIT(25)) && !(data.flags & 1))
 		name = "system-uncached";
 	heap = dma_heap_find(name);
 	if (!heap)
@@ -69,6 +76,8 @@ static long pipa_ion_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 		return copy_to_user(argp, &version, sizeof(version)) ? -EFAULT : 0;
 	case ION_IOC_ALLOC:
 		return pipa_ion_alloc(argp);
+	case PIPA_ION_IOC_FREE:
+		return 0;
 	case ION_IOC_HEAP_QUERY:
 		if (copy_from_user(&query, argp, sizeof(query)))
 			return -EFAULT;
