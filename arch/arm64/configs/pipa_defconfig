@@ -1984,7 +1984,7 @@ CONFIG_FW_LOADER=y
 CONFIG_FW_LOADER_PAGED_BUF=y
 CONFIG_FW_LOADER_SYSFS=y
 CONFIG_EXTRA_FIRMWARE="novatek/nt36532_csot.bin novatek/nt36532_tianma.bin ath11k/QCA6390/hw2.0/amss.bin ath11k/QCA6390/hw2.0/m3.bin ath11k/QCA6390/hw2.0/board-2.bin regulatory.db regulatory.db.p7s"
-CONFIG_EXTRA_FIRMWARE_DIR="../firmware-pipa"
+CONFIG_EXTRA_FIRMWARE_DIR="firmware-pipa"
 CONFIG_FW_LOADER_USER_HELPER=y
 # CONFIG_FW_LOADER_USER_HELPER_FALLBACK is not set
 # CONFIG_FW_LOADER_COMPRESS is not set
