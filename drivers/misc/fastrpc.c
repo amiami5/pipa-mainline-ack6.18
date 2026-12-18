@@ -49,6 +49,8 @@ static struct device *pipa_fastrpc_dma_dev;
 #define FASTRPC_DEVICE_NAME	"fastrpc"
 /* Maximum number of scalars accepted from the vendor adsprpc ABI */
 #define ADSPRPC_MAX_ARGS	256
+/* Upper bound for dynamically allocated vendor static-PD remote heap */
+#define ADSPRPC_REMOTE_HEAP_MAX	(32 * 1024 * 1024)
 
 /* Add memory to static PD pool, protection thru XPU */
 #define ADSP_MMAP_HEAP_ADDR  4
@@ -1387,7 +1389,13 @@ static int fastrpc_init_create_static_process_impl(struct fastrpc_user *fl,
 				"remote heap memory region is not added\n");
 			return -ENOMEM;
 		}
-		heap = cctx->compat_remote_heap;
+		if (init->memlen > ADSPRPC_REMOTE_HEAP_MAX) {
+			dev_err(fl->sctx->dev,
+				"remote heap size %u exceeds limit\n",
+				init->memlen);
+			return -EINVAL;
+		}
+		heap = READ_ONCE(cctx->compat_remote_heap);
 		if (!heap) {
 			err = fastrpc_buf_alloc(fl, fl->sctx->dev,
 						init->memlen, &heap);
@@ -1395,11 +1403,13 @@ static int fastrpc_init_create_static_process_impl(struct fastrpc_user *fl,
 				return err;
 			spin_lock_irqsave(&cctx->lock, flags);
 			if (cctx->compat_remote_heap) {
+				struct fastrpc_buf *existing = cctx->compat_remote_heap;
+
 				spin_unlock_irqrestore(&cctx->lock, flags);
 				fastrpc_buf_free(heap);
-				heap = cctx->compat_remote_heap;
+				heap = existing;
 			} else {
-				cctx->compat_remote_heap = heap;
+				WRITE_ONCE(cctx->compat_remote_heap, heap);
 				spin_unlock_irqrestore(&cctx->lock, flags);
 			}
 		}
@@ -2481,8 +2491,12 @@ static int fastrpc_compat_invoke(struct fastrpc_user *fl, unsigned int cmd,
 		}
 	}
 
-	err = fastrpc_internal_invoke(fl, u.inv.handle == FASTRPC_INIT_HANDLE,
-				      u.inv.handle, u.inv.sc, fargs);
+	/*
+	 * Never pass kernel=true from a userspace ioctl: kernel=true bypasses
+	 * FASTRPC_INIT_HANDLE permission checks and makes get/put_args use
+	 * raw memcpy() on user-supplied pointers.
+	 */
+	err = fastrpc_internal_invoke(fl, false, u.inv.handle, u.inv.sc, fargs);
 
 	if (!err && nscalars &&
 	    copy_to_user((void __user *)(uintptr_t)u.inv.pra, args,
@@ -2525,7 +2539,7 @@ static int fastrpc_compat_mmap(struct fastrpc_user *fl, unsigned int cmd,
 		size = mmap.size;
 	}
 
-	if (flags == ADSP_MMAP_ADD_PAGES || flags == ADSP_MMAP_ADD_PAGES_LLC) {
+	if (flags == ADSP_MMAP_ADD_PAGES) {
 		memset(&req, 0, sizeof(req));
 		req.flags = flags;
 		req.size = size;
@@ -2544,15 +2558,38 @@ static int fastrpc_compat_mmap(struct fastrpc_user *fl, unsigned int cmd,
 
 	if (cmd == ADSPRPC_IOC_MMAP_64) {
 		mmap64.vaddrout = vaddrout;
-		if (copy_to_user(argp, &mmap64, sizeof(mmap64)))
-			return -EFAULT;
+		if (copy_to_user(argp, &mmap64, sizeof(mmap64))) {
+			err = -EFAULT;
+			goto err_unmap;
+		}
 	} else {
 		mmap.vaddrout = vaddrout;
-		if (copy_to_user(argp, &mmap, sizeof(mmap)))
-			return -EFAULT;
+		if (copy_to_user(argp, &mmap, sizeof(mmap))) {
+			err = -EFAULT;
+			goto err_unmap;
+		}
 	}
 
 	return 0;
+
+err_unmap:
+	if (flags == ADSP_MMAP_ADD_PAGES) {
+		struct fastrpc_req_munmap unmap = {
+			.vaddrout = vaddrout,
+			.size = size,
+		};
+
+		fastrpc_munmap_req_impl(fl, &unmap);
+	} else {
+		struct fastrpc_mem_unmap unmap = {
+			.fd = fd,
+			.vaddr = vaddrout,
+			.length = size,
+		};
+
+		fastrpc_req_mem_unmap_impl(fl, &unmap);
+	}
+	return err;
 }
 
 static int fastrpc_compat_munmap(struct fastrpc_user *fl, unsigned int cmd,
@@ -2702,7 +2739,6 @@ static const struct file_operations fastrpc_compat_fops = {
 	.open = fastrpc_device_open,
 	.release = fastrpc_device_release,
 	.unlocked_ioctl = fastrpc_compat_ioctl,
-	.compat_ioctl = fastrpc_compat_ioctl,
 };
 
 static int fastrpc_compat_device_register(struct device *dev,
