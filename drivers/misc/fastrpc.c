@@ -17,11 +17,14 @@
 #include <linux/sort.h>
 #include <linux/of_platform.h>
 #include <linux/rpmsg.h>
+#include <linux/sched.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <uapi/misc/fastrpc.h>
 #include <linux/of_reserved_mem.h>
+
+#include "adsprpc_compat.h"
 
 #define ADSP_DOMAIN_ID (0)
 #define MDSP_DOMAIN_ID (1)
@@ -44,6 +47,8 @@ static struct device *pipa_fastrpc_dma_dev;
 #define INIT_FILELEN_MAX (2 * 1024 * 1024)
 #define INIT_FILE_NAMELEN_MAX (128)
 #define FASTRPC_DEVICE_NAME	"fastrpc"
+/* Maximum number of scalars accepted from the vendor adsprpc ABI */
+#define ADSPRPC_MAX_ARGS	256
 
 /* Add memory to static PD pool, protection thru XPU */
 #define ADSP_MMAP_HEAP_ADDR  4
@@ -52,7 +57,7 @@ static struct device *pipa_fastrpc_dma_dev;
 /* Add memory to userPD pool, for user heap */
 #define ADSP_MMAP_ADD_PAGES 0x1000
 /* Add memory to userPD pool, for LLC heap */
-#define ADSP_MMAP_ADD_PAGES_LLC 0x3000,
+#define ADSP_MMAP_ADD_PAGES_LLC 0x3000
 
 #define DSP_UNSUPPORTED_API (0x80000414)
 /* MAX NUMBER of DSP ATTRIBUTES SUPPORTED */
@@ -276,9 +281,13 @@ struct fastrpc_channel_ctx {
 	/* Audio PD reserved remote heap region */
 	phys_addr_t remote_heap_addr;
 	u64 remote_heap_size;
+	/* Heap allocated for the vendor ABI when DT has no remote heap */
+	struct fastrpc_buf *compat_remote_heap;
 	u32 dsp_attributes[FASTRPC_MAX_DSP_ATTRIBUTES];
 	struct fastrpc_device *secure_fdevice;
 	struct fastrpc_device *fdevice;
+	struct fastrpc_device *compat_fdevice;
+	struct fastrpc_device *compat_secure_fdevice;
 	struct list_head invoke_interrupted_mmaps;
 	bool secure;
 	bool unsigned_support;
@@ -473,6 +482,8 @@ static void fastrpc_channel_ctx_free(struct kref *ref)
 
 	cctx = container_of(ref, struct fastrpc_channel_ctx, refcount);
 
+	if (cctx->compat_remote_heap)
+		fastrpc_buf_free(cctx->compat_remote_heap);
 	idr_destroy(&cctx->ctx_idr);
 	kfree(cctx);
 }
@@ -1346,13 +1357,13 @@ static bool is_session_rejected(struct fastrpc_user *fl, bool unsigned_pd_reques
 	return false;
 }
 
-static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
-					      char __user *argp)
+static int fastrpc_init_create_static_process_impl(struct fastrpc_user *fl,
+						  struct fastrpc_init_create_static *init)
 {
-	struct fastrpc_init_create_static init;
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_buf *heap = NULL;
 	char *name;
 	int err;
 	struct {
@@ -1365,33 +1376,51 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	bool sent_heap = false;
 
 	if (!cctx->remote_heap_addr || !cctx->remote_heap_size) {
-		err = -ENOMEM;
-		dev_err(fl->sctx->dev,
-			"remote heap memory region is not added\n");
-		return err;
+		/*
+		 * The vendor ABI supplies the heap size (init->memlen) and
+		 * expects the kernel to hand the PD a mapped region.  The DT
+		 * of this platform has no reserved remote heap, so allocate
+		 * one for the channel lifetime.
+		 */
+		if (!init->memlen) {
+			dev_err(fl->sctx->dev,
+				"remote heap memory region is not added\n");
+			return -ENOMEM;
+		}
+		heap = cctx->compat_remote_heap;
+		if (!heap) {
+			err = fastrpc_buf_alloc(fl, fl->sctx->dev,
+						init->memlen, &heap);
+			if (err)
+				return err;
+			spin_lock_irqsave(&cctx->lock, flags);
+			if (cctx->compat_remote_heap) {
+				spin_unlock_irqrestore(&cctx->lock, flags);
+				fastrpc_buf_free(heap);
+				heap = cctx->compat_remote_heap;
+			} else {
+				cctx->compat_remote_heap = heap;
+				spin_unlock_irqrestore(&cctx->lock, flags);
+			}
+		}
 	}
 
 	args = kcalloc(FASTRPC_CREATE_STATIC_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
 
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
-
-	if (init.namelen > INIT_FILE_NAMELEN_MAX) {
+	if (init->namelen > INIT_FILE_NAMELEN_MAX) {
 		err = -EINVAL;
 		goto err;
 	}
 
-	name = memdup_user(u64_to_user_ptr(init.name), init.namelen);
+	name = memdup_user(u64_to_user_ptr(init->name), init->namelen);
 	if (IS_ERR(name)) {
 		err = PTR_ERR(name);
 		goto err;
 	}
 	inbuf.client_id = fl->client_id;
-	inbuf.namelen = init.namelen;
+	inbuf.namelen = init->namelen;
 	inbuf.pageslen = 0;
 
 	fl->pd = USER_PD;
@@ -1413,8 +1442,13 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	 */
 	spin_lock_irqsave(&cctx->lock, flags);
 	if (!cctx->audio_init_mem) {
-		pages[0].addr = cctx->remote_heap_addr;
-		pages[0].size = cctx->remote_heap_size;
+		if (heap) {
+			pages[0].addr = heap->dma_addr;
+			pages[0].size = heap->size;
+		} else {
+			pages[0].addr = cctx->remote_heap_addr;
+			pages[0].size = cctx->remote_heap_size;
+		}
 		cctx->audio_init_mem = true;
 		inbuf.pageslen = 1;
 		sent_heap = true;
@@ -1452,10 +1486,20 @@ err:
 	return err;
 }
 
-static int fastrpc_init_create_process(struct fastrpc_user *fl,
-					char __user *argp)
+static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
+					      char __user *argp)
 {
-	struct fastrpc_init_create init;
+	struct fastrpc_init_create_static init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_static_process_impl(fl, &init);
+}
+
+static int fastrpc_init_create_process_impl(struct fastrpc_user *fl,
+					   struct fastrpc_init_create *init)
+{
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	struct fastrpc_map *map = NULL;
@@ -1477,12 +1521,7 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	if (!args)
 		return -ENOMEM;
 
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
-
-	if (init.attrs & FASTRPC_MODE_UNSIGNED_MODULE)
+	if (init->attrs & FASTRPC_MODE_UNSIGNED_MODULE)
 		unsigned_module = true;
 
 	if (is_session_rejected(fl, unsigned_module)) {
@@ -1490,26 +1529,26 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 		goto err;
 	}
 
-	if (init.filelen > INIT_FILELEN_MAX) {
+	if (init->filelen > INIT_FILELEN_MAX) {
 		err = -EINVAL;
 		goto err;
 	}
 
 	inbuf.client_id = fl->client_id;
 	inbuf.namelen = strlen(current->comm) + 1;
-	inbuf.filelen = init.filelen;
+	inbuf.filelen = init->filelen;
 	inbuf.pageslen = 1;
-	inbuf.attrs = init.attrs;
-	inbuf.siglen = init.siglen;
+	inbuf.attrs = init->attrs;
+	inbuf.siglen = init->siglen;
 	fl->pd = USER_PD;
 
-	if (init.filelen && init.filefd) {
-		err = fastrpc_map_create(fl, init.filefd, init.filelen, 0, &map);
+	if (init->filelen && init->filefd) {
+		err = fastrpc_map_create(fl, init->filefd, init->filelen, 0, &map);
 		if (err)
 			goto err;
 	}
 
-	memlen = ALIGN(max(INIT_FILELEN_MAX, (int)init.filelen * 4),
+	memlen = ALIGN(max(INIT_FILELEN_MAX, (int)init->filelen * 4),
 		       1024 * 1024);
 	err = fastrpc_buf_alloc(fl, fl->sctx->dev, memlen,
 				&imem);
@@ -1525,9 +1564,9 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	args[1].length = inbuf.namelen;
 	args[1].fd = -1;
 
-	args[2].ptr = (u64) init.file;
+	args[2].ptr = (u64) init->file;
 	args[2].length = inbuf.filelen;
-	args[2].fd = init.filefd;
+	args[2].fd = init->filefd;
 
 	pages[0].addr = imem->dma_addr;
 	pages[0].size = imem->size;
@@ -1545,7 +1584,7 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	args[5].fd = -1;
 
 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_CREATE, 4, 0);
-	if (init.attrs)
+	if (init->attrs)
 		sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_CREATE_ATTR, 4, 0);
 
 	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
@@ -1566,6 +1605,17 @@ err:
 	kfree(args);
 
 	return err;
+}
+
+static int fastrpc_init_create_process(struct fastrpc_user *fl,
+				       char __user *argp)
+{
+	struct fastrpc_init_create init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_process_impl(fl, &init);
 }
 
 static struct fastrpc_session_ctx *fastrpc_session_alloc(
@@ -1746,11 +1796,15 @@ static int fastrpc_dmabuf_alloc(struct fastrpc_user *fl, char __user *argp)
 static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 {
 	struct fastrpc_invoke_args args[1];
-	int client_id = fl->client_id;
+	/*
+	 * The downstream PROCESS_GROUP attach payload is the caller tgid
+	 * (adsprpc.c: int tgid = fl->tgid), not the fastrpc session id.
+	 */
+	int tgid = task_tgid_nr(current);
 	u32 sc;
 
-	args[0].ptr = (u64)(uintptr_t) &client_id;
-	args[0].length = sizeof(client_id);
+	args[0].ptr = (u64)(uintptr_t) &tgid;
+	args[0].length = sizeof(tgid);
 	args[0].fd = -1;
 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_ATTACH, 1, 0);
 	fl->pd = pd;
@@ -1910,19 +1964,16 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 	return err;
 }
 
-static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_munmap_req_impl(struct fastrpc_user *fl,
+				  struct fastrpc_req_munmap *req)
 {
 	struct fastrpc_buf *buf = NULL, *iter, *b;
-	struct fastrpc_req_munmap req;
 	struct device *dev = fl->sctx->dev;
 	int err;
 
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
-
 	spin_lock(&fl->lock);
 	list_for_each_entry_safe(iter, b, &fl->mmaps, node) {
-		if ((iter->raddr == req.vaddrout) && (iter->size == req.size)) {
+		if ((iter->raddr == req->vaddrout) && (iter->size == req->size)) {
 			list_del(&iter->node);
 			buf = iter;
 			break;
@@ -1932,7 +1983,7 @@ static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
 
 	if (!buf) {
 		dev_err(dev, "mmap\t\tpt 0x%09llx [len 0x%08llx] not in list\n",
-			req.vaddrout, req.size);
+			req->vaddrout, req->size);
 		return -EINVAL;
 	}
 
@@ -1946,33 +1997,41 @@ static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
 	return err;
 }
 
-static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_munmap req;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	return fastrpc_munmap_req_impl(fl, &req);
+}
+
+static int fastrpc_req_mmap_impl(struct fastrpc_user *fl,
+				struct fastrpc_req_mmap *req,
+				char __user *argp)
 {
 	struct fastrpc_invoke_args args[3] = { [0 ... 2] = { 0 } };
 	struct fastrpc_buf *buf = NULL;
 	struct fastrpc_mmap_req_msg req_msg;
 	struct fastrpc_mmap_rsp_msg rsp_msg;
 	struct fastrpc_phy_page pages;
-	struct fastrpc_req_mmap req;
 	struct device *dev = fl->sctx->dev;
 	int err;
 	u32 sc;
 
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
-
-	if (req.flags != ADSP_MMAP_ADD_PAGES) {
-		dev_err(dev, "flag not supported 0x%x\n", req.flags);
+	if (req->flags != ADSP_MMAP_ADD_PAGES) {
+		dev_err(dev, "flag not supported 0x%x\n", req->flags);
 
 		return -EINVAL;
 	}
 
-	if (req.vaddrin) {
+	if (req->vaddrin) {
 		dev_err(dev, "adding user allocated pages is not supported\n");
 		return -EINVAL;
 	}
 
-	err = fastrpc_buf_alloc(fl, dev, req.size, &buf);
+	err = fastrpc_buf_alloc(fl, dev, req->size, &buf);
 
 	if (err) {
 		dev_err(dev, "failed to allocate buffer\n");
@@ -1980,8 +2039,8 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	}
 
 	req_msg.client_id = fl->client_id;
-	req_msg.flags = req.flags;
-	req_msg.vaddr = req.vaddrin;
+	req_msg.flags = req->flags;
+	req_msg.vaddr = req->vaddrin;
 	req_msg.num = sizeof(pages);
 
 	args[0].ptr = (u64) (uintptr_t) &req_msg;
@@ -2009,13 +2068,13 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	buf->raddr = (uintptr_t) rsp_msg.vaddr;
 
 	/* let the client know the address to use */
-	req.vaddrout = rsp_msg.vaddr;
+	req->vaddrout = rsp_msg.vaddr;
 
 	spin_lock(&fl->lock);
 	list_add_tail(&buf->node, &fl->mmaps);
 	spin_unlock(&fl->lock);
 
-	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
+	if (argp && copy_to_user((void __user *)argp, req, sizeof(*req))) {
 		err = -EFAULT;
 		goto err_assign;
 	}
@@ -2029,6 +2088,16 @@ err_assign:
 	fastrpc_req_munmap_impl(fl, buf);
 
 	return err;
+}
+
+static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_mmap req;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	return fastrpc_req_mmap_impl(fl, &req, argp);
 }
 
 static int fastrpc_req_mem_unmap_impl(struct fastrpc_user *fl, struct fastrpc_mem_unmap *req)
@@ -2085,35 +2154,33 @@ static int fastrpc_req_mem_unmap(struct fastrpc_user *fl, char __user *argp)
 	return fastrpc_req_mem_unmap_impl(fl, &req);
 }
 
-static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_mem_map_impl(struct fastrpc_user *fl,
+			       struct fastrpc_mem_map *req,
+			       char __user *argp)
 {
 	struct fastrpc_invoke_args args[4] = { [0 ... 3] = { 0 } };
 	struct fastrpc_mem_map_req_msg req_msg = { 0 };
 	struct fastrpc_mmap_rsp_msg rsp_msg = { 0 };
 	struct fastrpc_mem_unmap req_unmap = { 0 };
 	struct fastrpc_phy_page pages = { 0 };
-	struct fastrpc_mem_map req;
 	struct device *dev = fl->sctx->dev;
 	struct fastrpc_map *map = NULL;
 	int err;
 	u32 sc;
 
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
-
 	/* create SMMU mapping */
-	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map);
+	err = fastrpc_map_create(fl, req->fd, req->length, 0, &map);
 	if (err) {
-		dev_err(dev, "failed to map buffer, fd = %d\n", req.fd);
+		dev_err(dev, "failed to map buffer, fd = %d\n", req->fd);
 		return err;
 	}
 
 	req_msg.client_id = fl->client_id;
-	req_msg.fd = req.fd;
-	req_msg.offset = req.offset;
-	req_msg.vaddrin = req.vaddrin;
-	map->va = (void *) (uintptr_t) req.vaddrin;
-	req_msg.flags = req.flags;
+	req_msg.fd = req->fd;
+	req_msg.offset = req->offset;
+	req_msg.vaddrin = req->vaddrin;
+	map->va = (void *) (uintptr_t) req->vaddrin;
+	req_msg.flags = req->flags;
 	req_msg.num = sizeof(pages);
 	req_msg.data_len = 0;
 
@@ -2136,7 +2203,7 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
 	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE, sc, &args[0]);
 	if (err) {
 		dev_err(dev, "mem mmap error, fd %d, vaddr %llx, size %lld\n",
-			req.fd, req.vaddrin, map->len);
+			req->fd, req->vaddrin, map->len);
 		goto err_invoke;
 	}
 
@@ -2144,9 +2211,9 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
 	map->raddr = rsp_msg.vaddr;
 
 	/* let the client know the address to use */
-	req.vaddrout = rsp_msg.vaddr;
+	req->vaddrout = rsp_msg.vaddr;
 
-	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
+	if (argp && copy_to_user((void __user *)argp, req, sizeof(*req))) {
 		/* unmap the memory and release the buffer */
 		req_unmap.vaddr = (uintptr_t) rsp_msg.vaddr;
 		req_unmap.length = map->len;
@@ -2160,6 +2227,16 @@ err_invoke:
 	fastrpc_map_put(map);
 
 	return err;
+}
+
+static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_mem_map req;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	return fastrpc_mem_map_impl(fl, &req, argp);
 }
 
 static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
@@ -2217,6 +2294,445 @@ static const struct file_operations fastrpc_fops = {
 	.unlocked_ioctl = fastrpc_device_ioctl,
 	.compat_ioctl = fastrpc_device_ioctl,
 };
+
+/*
+ * Vendor adsprpc ABI compatibility.
+ *
+ * The vendor sensor userspace (sscrpcd + libadsprpc.so) opens
+ * /dev/adsprpc-smd and issues the downstream adsprpc ioctls.  That ABI uses
+ * different ioctl numbers and argument layouts than the upstream fastrpc
+ * UAPI, so the compat node gets its own file_operations; the user context
+ * and the DSP transport are shared with the upstream node.
+ */
+
+static_assert(sizeof(struct adsp_ioctl_invoke) == 16);
+static_assert(sizeof(struct adsp_ioctl_invoke_fd) == 24);
+static_assert(sizeof(struct adsp_ioctl_invoke_attrs) == 32);
+static_assert(sizeof(struct adsp_ioctl_invoke_crc) == 40);
+static_assert(sizeof(struct adsp_ioctl_init) == 40);
+static_assert(sizeof(struct adsp_ioctl_init_attrs) == 48);
+static_assert(sizeof(struct adsp_ioctl_mmap) == 32);
+static_assert(sizeof(struct adsp_ioctl_mmap_64) == 32);
+static_assert(sizeof(struct adsp_ioctl_munmap) == 16);
+static_assert(sizeof(struct adsp_ioctl_munmap_64) == 16);
+static_assert(sizeof(struct adsp_ioctl_control) == 12);
+static_assert(sizeof(struct adsp_ioctl_dsp_capabilities) == 32);
+
+static int fastrpc_compat_getinfo(unsigned long arg)
+{
+	void __user *argp = (void __user *)arg;
+	u32 info;
+
+	if (copy_from_user(&info, argp, sizeof(info)))
+		return -EFAULT;
+
+	if (info != ADSP_DOMAIN_ID)
+		return -EINVAL;
+
+	/* Report that the SMMU is enabled for the ADSP. */
+	info = 1;
+	if (copy_to_user(argp, &info, sizeof(info)))
+		return -EFAULT;
+
+	return 0;
+}
+
+static int fastrpc_compat_init(struct fastrpc_user *fl, unsigned int cmd,
+			       unsigned long arg)
+{
+	struct adsp_ioctl_init_attrs uinit;
+	struct fastrpc_init_create_static create_static;
+	struct fastrpc_init_create create;
+	void __user *argp = (void __user *)arg;
+
+	memset(&uinit, 0, sizeof(uinit));
+
+	if (cmd == ADSPRPC_IOC_INIT) {
+		if (copy_from_user(&uinit.init, argp, sizeof(uinit.init)))
+			return -EFAULT;
+	} else if (copy_from_user(&uinit, argp, sizeof(uinit))) {
+		return -EFAULT;
+	}
+
+	switch (uinit.init.flags) {
+	case ADSPRPC_INIT_ATTACH:
+		return fastrpc_init_attach(fl, ROOT_PD);
+	case ADSPRPC_INIT_ATTACH_SENSORS:
+		return fastrpc_init_attach(fl, SENSORS_PD);
+	case ADSPRPC_INIT_CREATE:
+		memset(&create, 0, sizeof(create));
+		create.filelen = uinit.init.filelen;
+		/*
+		 * The vendor ABI uses -1 for "no fd" and may pass the ELF as
+		 * a user VA only.  Upstream maps the file when filefd is
+		 * non-zero and treats fd 0/-1 as "copy from user VA", so
+		 * negative descriptors are normalized to 0.
+		 */
+		create.filefd = uinit.init.filefd > 0 ? uinit.init.filefd : 0;
+		create.attrs = uinit.attrs;
+		create.siglen = uinit.siglen;
+		create.file = uinit.init.file;
+		return fastrpc_init_create_process_impl(fl, &create);
+	case ADSPRPC_INIT_CREATE_STATIC:
+		memset(&create_static, 0, sizeof(create_static));
+		create_static.namelen = uinit.init.filelen;
+		create_static.memlen = uinit.init.memlen;
+		create_static.name = uinit.init.file;
+		return fastrpc_init_create_static_process_impl(fl,
+							      &create_static);
+	default:
+		return -EINVAL;
+	}
+}
+
+static int fastrpc_compat_invoke(struct fastrpc_user *fl, unsigned int cmd,
+				 unsigned long arg)
+{
+	struct fastrpc_invoke_args *fargs = NULL;
+	union adsp_remote_arg *args = NULL;
+	union {
+		struct adsp_ioctl_invoke inv;
+		struct adsp_ioctl_invoke_fd inv_fd;
+		struct adsp_ioctl_invoke_attrs inv_attrs;
+		struct adsp_ioctl_invoke_crc inv_crc;
+	} u;
+	__u64 fds_ptr = 0;
+	__s32 *fds = NULL;
+	u32 nscalars;
+	size_t size = sizeof(u.inv);
+	int err = 0, i;
+
+	switch (cmd) {
+	case ADSPRPC_IOC_INVOKE:
+		size = sizeof(u.inv);
+		break;
+	case ADSPRPC_IOC_INVOKE_FD:
+		size = sizeof(u.inv_fd);
+		break;
+	case ADSPRPC_IOC_INVOKE_ATTRS:
+		size = sizeof(u.inv_attrs);
+		break;
+	case ADSPRPC_IOC_INVOKE_CRC:
+		size = sizeof(u.inv_crc);
+		break;
+	default:
+		return -ENOTTY;
+	}
+
+	if (copy_from_user(&u, (void __user *)arg, size))
+		return -EFAULT;
+
+	switch (cmd) {
+	case ADSPRPC_IOC_INVOKE_FD:
+		fds_ptr = u.inv_fd.fds;
+		break;
+	case ADSPRPC_IOC_INVOKE_ATTRS:
+		fds_ptr = u.inv_attrs.fds;
+		break;
+	case ADSPRPC_IOC_INVOKE_CRC:
+		fds_ptr = u.inv_crc.fds;
+		break;
+	default:
+		break;
+	}
+
+	nscalars = REMOTE_SCALARS_LENGTH(u.inv.sc);
+	if (nscalars > ADSPRPC_MAX_ARGS)
+		return -EINVAL;
+
+	if (nscalars) {
+		args = kcalloc(nscalars, sizeof(*args), GFP_KERNEL);
+		fargs = kcalloc(nscalars, sizeof(*fargs), GFP_KERNEL);
+		if (!args || !fargs) {
+			err = -ENOMEM;
+			goto out;
+		}
+
+		if (copy_from_user(args,
+				   (void __user *)(uintptr_t)u.inv.pra,
+				   nscalars * sizeof(*args))) {
+			err = -EFAULT;
+			goto out;
+		}
+
+		if (fds_ptr) {
+			fds = kcalloc(nscalars, sizeof(*fds), GFP_KERNEL);
+			if (!fds) {
+				err = -ENOMEM;
+				goto out;
+			}
+			if (copy_from_user(fds,
+					   (void __user *)(uintptr_t)fds_ptr,
+					   nscalars * sizeof(*fds))) {
+				err = -EFAULT;
+				goto out;
+			}
+		}
+
+		for (i = 0; i < nscalars; i++) {
+			fargs[i].ptr = args[i].buf.pv;
+			fargs[i].length = args[i].buf.len;
+			fargs[i].fd = fds ? fds[i] : -1;
+			/*
+			 * Never forward the vendor attribute bits: vendor
+			 * NOVA (bit 0) collides with upstream SECUREMAP.
+			 */
+			fargs[i].attr = 0;
+		}
+	}
+
+	err = fastrpc_internal_invoke(fl, u.inv.handle == FASTRPC_INIT_HANDLE,
+				      u.inv.handle, u.inv.sc, fargs);
+
+	if (!err && nscalars &&
+	    copy_to_user((void __user *)(uintptr_t)u.inv.pra, args,
+			 nscalars * sizeof(*args)))
+		err = -EFAULT;
+out:
+	kfree(fds);
+	kfree(fargs);
+	kfree(args);
+
+	return err;
+}
+
+static int fastrpc_compat_mmap(struct fastrpc_user *fl, unsigned int cmd,
+			       unsigned long arg)
+{
+	void __user *argp = (void __user *)arg;
+	struct adsp_ioctl_mmap_64 mmap64;
+	struct adsp_ioctl_mmap mmap;
+	struct fastrpc_mem_map mem_map;
+	struct fastrpc_req_mmap req;
+	__u64 vaddrin, size, vaddrout;
+	__u32 flags;
+	__s32 fd;
+	int err;
+
+	if (cmd == ADSPRPC_IOC_MMAP_64) {
+		if (copy_from_user(&mmap64, argp, sizeof(mmap64)))
+			return -EFAULT;
+		fd = mmap64.fd;
+		flags = mmap64.flags;
+		vaddrin = mmap64.vaddrin;
+		size = mmap64.size;
+	} else {
+		if (copy_from_user(&mmap, argp, sizeof(mmap)))
+			return -EFAULT;
+		fd = mmap.fd;
+		flags = mmap.flags;
+		vaddrin = mmap.vaddrin;
+		size = mmap.size;
+	}
+
+	if (flags == ADSP_MMAP_ADD_PAGES || flags == ADSP_MMAP_ADD_PAGES_LLC) {
+		memset(&req, 0, sizeof(req));
+		req.flags = flags;
+		req.size = size;
+		err = fastrpc_req_mmap_impl(fl, &req, NULL);
+		vaddrout = req.vaddrout;
+	} else {
+		memset(&mem_map, 0, sizeof(mem_map));
+		mem_map.fd = fd;
+		mem_map.vaddrin = vaddrin;
+		mem_map.length = size;
+		err = fastrpc_mem_map_impl(fl, &mem_map, NULL);
+		vaddrout = mem_map.vaddrout;
+	}
+	if (err)
+		return err;
+
+	if (cmd == ADSPRPC_IOC_MMAP_64) {
+		mmap64.vaddrout = vaddrout;
+		if (copy_to_user(argp, &mmap64, sizeof(mmap64)))
+			return -EFAULT;
+	} else {
+		mmap.vaddrout = vaddrout;
+		if (copy_to_user(argp, &mmap, sizeof(mmap)))
+			return -EFAULT;
+	}
+
+	return 0;
+}
+
+static int fastrpc_compat_munmap(struct fastrpc_user *fl, unsigned int cmd,
+				 unsigned long arg)
+{
+	void __user *argp = (void __user *)arg;
+	struct adsp_ioctl_munmap_64 munmap64;
+	struct adsp_ioctl_munmap munmap;
+	struct fastrpc_mem_unmap mem_unmap;
+	struct fastrpc_req_munmap req;
+	int err;
+
+	if (cmd == ADSPRPC_IOC_MUNMAP_64) {
+		if (copy_from_user(&munmap64, argp, sizeof(munmap64)))
+			return -EFAULT;
+		req.vaddrout = munmap64.vaddrout;
+		req.size = munmap64.size;
+	} else {
+		if (copy_from_user(&munmap, argp, sizeof(munmap)))
+			return -EFAULT;
+		req.vaddrout = munmap.vaddrout;
+		req.size = munmap.size;
+	}
+
+	err = fastrpc_munmap_req_impl(fl, &req);
+	if (err != -EINVAL)
+		return err;
+
+	/*
+	 * The address is not in the ADD_PAGES list, try the persistent
+	 * dma-buf mappings.  The vendor munmap carries no fd, so match on
+	 * the remote address alone.
+	 */
+	memset(&mem_unmap, 0, sizeof(mem_unmap));
+	mem_unmap.fd = -1;
+	mem_unmap.vaddr = req.vaddrout;
+	mem_unmap.length = req.size;
+
+	return fastrpc_req_mem_unmap_impl(fl, &mem_unmap);
+}
+
+static int fastrpc_compat_setmode(unsigned long arg)
+{
+	/*
+	 * The vendor ABI passes the mode by value as the ioctl argument,
+	 * not through a user pointer.
+	 */
+	switch ((u32)arg) {
+	case ADSPRPC_MODE_PARALLEL:
+	case ADSPRPC_MODE_SERIAL:
+	case ADSPRPC_MODE_PROFILE:
+		return 0;
+	case ADSPRPC_MODE_SESSION:
+		return -EOPNOTSUPP;
+	default:
+		return -ENOTTY;
+	}
+}
+
+static int fastrpc_compat_control(struct fastrpc_user *fl, unsigned long arg)
+{
+	void __user *argp = (void __user *)arg;
+	struct adsp_ioctl_control cp;
+
+	if (copy_from_user(&cp, argp, sizeof(cp)))
+		return -EFAULT;
+
+	switch (cp.req) {
+	case ADSPRPC_CONTROL_DSPPROCESS_CLEAN:
+		/* The vendor driver ignores the release error as well. */
+		(void)fastrpc_release_current_dsp_process(fl);
+		return 0;
+	case ADSPRPC_CONTROL_KALLOC:
+		cp.kalloc.kalloc_support = 1;
+		if (copy_to_user(argp, &cp, sizeof(cp)))
+			return -EFAULT;
+		return 0;
+	default:
+		/* Accept and ignore the remaining requests. */
+		return 0;
+	}
+}
+
+static int fastrpc_compat_get_dsp_info(unsigned long arg)
+{
+	void __user *argp = (void __user *)arg;
+	struct adsp_ioctl_dsp_capabilities cap;
+
+	if (copy_from_user(&cap, argp, sizeof(cap)))
+		return -EFAULT;
+
+	memset(cap.dsp_attributes, 0, sizeof(cap.dsp_attributes));
+	cap.dsp_attributes[0] = 1;
+
+	if (copy_to_user(argp, &cap, sizeof(cap)))
+		return -EFAULT;
+
+	return 0;
+}
+
+static long fastrpc_compat_ioctl(struct file *file, unsigned int cmd,
+				 unsigned long arg)
+{
+	struct fastrpc_user *fl = file->private_data;
+	int err;
+
+	switch (cmd) {
+	case ADSPRPC_IOC_INVOKE:
+	case ADSPRPC_IOC_INVOKE_FD:
+	case ADSPRPC_IOC_INVOKE_ATTRS:
+	case ADSPRPC_IOC_INVOKE_CRC:
+		err = fastrpc_compat_invoke(fl, cmd, arg);
+		break;
+	case ADSPRPC_IOC_INIT:
+	case ADSPRPC_IOC_INIT_ATTRS:
+		err = fastrpc_compat_init(fl, cmd, arg);
+		break;
+	case ADSPRPC_IOC_MMAP:
+	case ADSPRPC_IOC_MMAP_64:
+		err = fastrpc_compat_mmap(fl, cmd, arg);
+		break;
+	case ADSPRPC_IOC_MUNMAP:
+	case ADSPRPC_IOC_MUNMAP_64:
+		err = fastrpc_compat_munmap(fl, cmd, arg);
+		break;
+	case ADSPRPC_IOC_GETINFO:
+		err = fastrpc_compat_getinfo(arg);
+		break;
+	case ADSPRPC_IOC_SETMODE:
+		err = fastrpc_compat_setmode(arg);
+		break;
+	case ADSPRPC_IOC_CONTROL:
+		err = fastrpc_compat_control(fl, arg);
+		break;
+	case ADSPRPC_IOC_GET_DSP_INFO:
+		err = fastrpc_compat_get_dsp_info(arg);
+		break;
+	default:
+		err = -ENOTTY;
+		break;
+	}
+
+	return err;
+}
+
+static const struct file_operations fastrpc_compat_fops = {
+	.open = fastrpc_device_open,
+	.release = fastrpc_device_release,
+	.unlocked_ioctl = fastrpc_compat_ioctl,
+	.compat_ioctl = fastrpc_compat_ioctl,
+};
+
+static int fastrpc_compat_device_register(struct device *dev,
+					  struct fastrpc_channel_ctx *cctx,
+					  bool is_secured)
+{
+	struct fastrpc_device *fdev;
+	int err;
+
+	fdev = devm_kzalloc(dev, sizeof(*fdev), GFP_KERNEL);
+	if (!fdev)
+		return -ENOMEM;
+
+	fdev->secure = is_secured;
+	fdev->cctx = cctx;
+	fdev->miscdev.minor = MISC_DYNAMIC_MINOR;
+	fdev->miscdev.fops = &fastrpc_compat_fops;
+	fdev->miscdev.name = is_secured ? "adsprpc-smd-secure" : "adsprpc-smd";
+
+	err = misc_register(&fdev->miscdev);
+	if (err)
+		return err;
+
+	if (is_secured)
+		cctx->compat_secure_fdevice = fdev;
+	else
+		cctx->compat_fdevice = fdev;
+
+	return 0;
+}
 
 static int fastrpc_cb_probe(struct platform_device *pdev)
 {
@@ -2475,6 +2991,13 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	data->rpdev = rpdev;
 	dev_set_drvdata(&rpdev->dev, data);
 
+	if (domain_id == ADSP_DOMAIN_ID) {
+		if (fastrpc_compat_device_register(rdev, data, false))
+			dev_warn(rdev, "failed to register adsprpc-smd\n");
+		if (fastrpc_compat_device_register(rdev, data, true))
+			dev_warn(rdev, "failed to register adsprpc-smd-secure\n");
+	}
+
 	err = of_platform_populate(rdev->of_node, NULL, NULL, rdev);
 	if (err)
 		goto err_deregister_fdev;
@@ -2482,6 +3005,10 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	return 0;
 
 err_deregister_fdev:
+	if (data->compat_fdevice)
+		misc_deregister(&data->compat_fdevice->miscdev);
+	if (data->compat_secure_fdevice)
+		misc_deregister(&data->compat_secure_fdevice->miscdev);
 	if (data->fdevice)
 		misc_deregister(&data->fdevice->miscdev);
 	if (data->secure_fdevice)
@@ -2521,6 +3048,12 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 	list_for_each_entry(user, &cctx->users, user)
 		fastrpc_notify_users(user);
 	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	if (cctx->compat_fdevice)
+		misc_deregister(&cctx->compat_fdevice->miscdev);
+
+	if (cctx->compat_secure_fdevice)
+		misc_deregister(&cctx->compat_secure_fdevice->miscdev);
 
 	if (cctx->fdevice)
 		misc_deregister(&cctx->fdevice->miscdev);
