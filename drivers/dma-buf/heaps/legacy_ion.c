@@ -12,8 +12,6 @@
 #include <linux/uaccess.h>
 #include <uapi/linux/ion.h>
 
-/* Legacy ION_IOC_FREE ioctl number (struct ion_handle_data { int handle; }) */
-#define PIPA_ION_IOC_FREE	_IOWR('I', 1, int)
 #define PIPA_ION_KNOWN_HEAPS_MASK	(BIT(19) | BIT(22) | BIT(25) | BIT(27))
 
 static const struct ion_heap_data pipa_ion_heaps[] = {
@@ -82,8 +80,6 @@ static long pipa_ion_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 		return copy_to_user(argp, &version, sizeof(version)) ? -EFAULT : 0;
 	case ION_IOC_ALLOC:
 		return pipa_ion_alloc(argp);
-	case PIPA_ION_IOC_FREE:
-		return 0;
 	case ION_IOC_HEAP_QUERY:
 		if (copy_from_user(&query, argp, sizeof(query)))
 			return -EFAULT;
