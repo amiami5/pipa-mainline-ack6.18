@@ -36,10 +36,6 @@
 #include <linux/sysfs.h>
 #include <linux/context_tracking.h>
 #include <linux/seq_buf.h>
-#include <linux/timer.h>
-#include <linux/device.h>
-#include <linux/pm_wakeup.h>
-#include <linux/of.h>
 #include <linux/sys_info.h>
 #include <trace/events/error_report.h>
 #include <asm/sections.h>
@@ -79,68 +75,6 @@ EXPORT_SYMBOL_GPL(panic_timeout);
 unsigned long panic_print;
 
 ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
-
-static unsigned int pipa_diagnostic_timeout;
-static bool pipa_diagnostic_awake;
-
-static int __init pipa_diagnostic_awake_setup(char *str)
-{
-	return kstrtobool(str, &pipa_diagnostic_awake);
-}
-early_param("pipa.diagnostic_awake", pipa_diagnostic_awake_setup);
-
-static int __init pipa_diagnostic_awake_init(void)
-{
-	struct wakeup_source *ws;
-
-	if (!pipa_diagnostic_awake)
-		return 0;
-	ws = wakeup_source_register(NULL, "pipa-ufs-diagnostic-awake");
-	if (!ws)
-		return -ENOMEM;
-	__pm_stay_awake(ws);
-	pr_warn("pipa diagnostic: system suspend blocked for this boot\n");
-	return 0;
-}
-late_initcall(pipa_diagnostic_awake_init);
-
-static int __init pipa_diagnostic_timeout_setup(char *str)
-{
-	return kstrtouint(str, 0, &pipa_diagnostic_timeout);
-}
-early_param("pipa.diagnostic_timeout", pipa_diagnostic_timeout_setup);
-
-static void pipa_diagnostic_panic(struct timer_list *timer)
-{
-	(void)timer;
-	panic_timeout = 5;
-	/* Compare the firmware reset path only for the opt-in Pipa timer. */
-	if (of_machine_is_compatible("xiaomi,pipa")) {
-		panic_reboot_mode = REBOOT_COLD;
-		pr_emerg("pipa diagnostic: selecting cold firmware reset\n");
-	}
-	pr_emerg("pipa diagnostic: timeout capture before panic notifiers\n");
-	kmsg_dump(KMSG_DUMP_PANIC);
-	panic("pipa diagnostic timeout after %u seconds", pipa_diagnostic_timeout);
-}
-
-static int __init pipa_diagnostic_panic_init(void)
-{
-	static struct timer_list timer;
-
-	if (!pipa_diagnostic_timeout)
-		return 0;
-
-	timer_setup(&timer, pipa_diagnostic_panic, 0);
-	mod_timer(&timer, jiffies + secs_to_jiffies(pipa_diagnostic_timeout));
-	pr_warn("pipa diagnostic panic armed for %u seconds\n", pipa_diagnostic_timeout);
-	return 0;
-}
-/*
- * Arm before device_initcall probes, which may themselves stop progressing.
- * Timer-based capture still requires working interrupts and a live CPU.
- */
-subsys_initcall(pipa_diagnostic_panic_init);
 
 EXPORT_SYMBOL(panic_notifier_list);
 

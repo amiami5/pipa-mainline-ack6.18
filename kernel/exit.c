@@ -913,11 +913,6 @@ void __noreturn do_exit(long code)
 	struct kthread *kthread;
 	int group_dead;
 
-	if (!strcmp(tsk->comm, "qseecomd") || !strcmp(tsk->comm, "keystore2") ||
-	    strstr(tsk->comm, "keymaster"))
-		pr_info("pipa-secure-exit: pid=%d comm=%s code=%#lx\n",
-			task_pid_nr(tsk), tsk->comm, code);
-
 	WARN_ON(irqs_disabled());
 	WARN_ON(tsk->plug);
 

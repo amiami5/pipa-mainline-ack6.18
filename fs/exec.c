@@ -1922,12 +1922,6 @@ static int do_execveat_common(int fd, struct filename *filename,
 	}
 
 	retval = bprm_execve(bprm);
-	if (strstr(bprm->filename, "qseecomd") ||
-	    strstr(bprm->filename, "keymaster@4.0") ||
-	    strstr(bprm->filename, "qseecom@1.0") ||
-	    strstr(bprm->filename, "/keystore2"))
-		pr_info("pipa-secure-exec: pid=%d path=%s ret=%d\n",
-			task_pid_nr(current), bprm->filename, retval);
 out_free:
 	free_bprm(bprm);
 

@@ -392,7 +392,6 @@ int drm_mode_object_get_properties(struct drm_mode_object *obj, bool atomic,
 				   uint64_t __user *prop_values,
 				   uint32_t *arg_count_props)
 {
-	static atomic_t pipa_blob_logs = ATOMIC_INIT(0);
 	int i, ret, count;
 
 	for (i = 0, count = 0; i < obj->properties->count; i++) {
@@ -430,13 +429,6 @@ int drm_mode_object_get_properties(struct drm_mode_object *obj, bool atomic,
 			ret = __drm_object_property_get_value(obj, prop, &val);
 			if (ret)
 				return ret;
-
-			if (IS_ENABLED(CONFIG_DRM_MSM_DISPLAY_ONLY) &&
-			    !strcmp(current->comm, "vendor.qti.hard") &&
-			    (prop->flags & DRM_MODE_PROP_BLOB) &&
-			    atomic_inc_return(&pipa_blob_logs) <= 64)
-				pr_info("pipa-composer-blob: obj=%u type=%#x name=%s value=%#llx\n",
-					obj->id, obj->type, prop->name, val);
 
 			if (put_user(prop->base.id, prop_ptr + count))
 				return -EFAULT;
