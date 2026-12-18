@@ -480,6 +480,10 @@ static int nt36532_prepare(struct drm_panel *panel)
 		return 0;
 	}
 
+	/* Turn off bootloader backlight before resetting the LCD to avoid a white flash */
+	if (ctx->backlight)
+		backlight_disable(ctx->backlight);
+
 	if (ctx->retained_for_gesture) {
 		ret = ctx->gesture_core_retained ? 0 :
 			regulator_bulk_enable(2, &ctx->supplies[1]);
