@@ -819,9 +819,12 @@ extern "C" {
  * Entire pixel data buffer is aligned with 4k(bytes).
  */
 #define DRM_FORMAT_MOD_QCOM_COMPRESSED	fourcc_mod_code(QCOM, 1)
+#ifndef __KERNEL__
+/* QCOM downstream display HAL bitmask modifiers (conflict with upstream TILED2/3) */
 #define DRM_FORMAT_MOD_QCOM_DX		fourcc_mod_code(QCOM, 0x2)
 #define DRM_FORMAT_MOD_QCOM_TIGHT	fourcc_mod_code(QCOM, 0x4)
 #define DRM_FORMAT_MOD_QCOM_TILE	fourcc_mod_code(QCOM, 0x8)
+#endif
 
 /*
  * Qualcomm Tiled Format

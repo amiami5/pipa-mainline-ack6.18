@@ -1,8 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifdef __KERNEL__
 #include "../../../drivers/gpu/msm/include/uapi/linux/msm_kgsl.h"
 #include "../../../drivers/gpu/msm/include/linux/msm_kgsl.h"
 #else
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.

@@ -357,6 +357,7 @@ struct gcs_context {
 	(sizeof(struct zt_context) + ZT_SIG_REGS_SIZE(n))
 
 #else /* !__KERNEL__ && !__aarch64__ (32-bit ARM compat) */
+#ifndef __ASSEMBLY__
 struct sigcontext {
 	unsigned long trap_no;
 	unsigned long error_code;
@@ -380,6 +381,7 @@ struct sigcontext {
 	unsigned long arm_cpsr;
 	unsigned long fault_address;
 };
+#endif /* !__ASSEMBLY__ */
 #endif /* __KERNEL__ || __aarch64__ */
 
 #endif /* _UAPI__ASM_SIGCONTEXT_H */

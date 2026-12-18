@@ -81,7 +81,6 @@ arch/x86/include/uapi/asm/auxvec.h:CONFIG_X86_64
 include/uapi/sound/audio_effects.h:CONFIG_CACHE
 include/uapi/sound/audio_effects.h:CONFIG_SET
 include/uapi/sound/audio_effects.h:CONFIG_GET
-include/uapi/sound/lsm_params.h:CONFIG_MACH_XIAOMI_DAGU
 "
 
 for c in $configs
