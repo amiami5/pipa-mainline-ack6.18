@@ -34,6 +34,7 @@ struct qcom_pon {
 	struct reboot_mode_driver reboot_mode;
 	long reason_shift;
 	struct delayed_work diagnostic_work;
+	void __iomem *restart_reason;
 	void __iomem *diagnostic_restart_reason;
 };
 
@@ -50,6 +51,16 @@ static int qcom_pon_reboot_mode_write(struct reboot_mode_driver *reboot,
 				 magic << pon->reason_shift);
 	if (ret < 0)
 		dev_err(pon->dev, "update reboot mode bits failed\n");
+
+	if (pon->restart_reason) {
+		u32 imem_reason = 0x77665501;
+
+		if (magic == 0x2)
+			imem_reason = 0x77665500;
+		else if (magic == 0x1)
+			imem_reason = 0x77665502;
+		writel(imem_reason, pon->restart_reason);
+	}
 
 	return ret;
 }
@@ -116,9 +127,7 @@ static int qcom_pon_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, pon);
-	if (pipa_diag_bootloader && reason_shift != NO_REASON_SHIFT &&
-	    of_machine_is_compatible("xiaomi,pipa") &&
-	    of_find_property(pdev->dev.of_node, "mode-bootloader", NULL)) {
+	if (reason_shift != NO_REASON_SHIFT) {
 		struct device_node *reason;
 
 		reason = of_find_compatible_node(NULL, NULL,
@@ -127,10 +136,16 @@ static int qcom_pon_probe(struct platform_device *pdev)
 			struct resource res;
 
 			if (!of_address_to_resource(reason, 0, &res))
-				pon->diagnostic_restart_reason =
-					devm_ioremap(&pdev->dev, res.start, resource_size(&res));
+				pon->restart_reason =
+					devm_ioremap(&pdev->dev, res.start,
+						     resource_size(&res));
 			of_node_put(reason);
 		}
+	}
+	if (pipa_diag_bootloader && reason_shift != NO_REASON_SHIFT &&
+	    of_machine_is_compatible("xiaomi,pipa") &&
+	    of_find_property(pdev->dev.of_node, "mode-bootloader", NULL)) {
+		pon->diagnostic_restart_reason = pon->restart_reason;
 		INIT_DELAYED_WORK(&pon->diagnostic_work,
 				  pipa_prepare_diagnostic_bootloader);
 		error = devm_add_action_or_reset(&pdev->dev,
