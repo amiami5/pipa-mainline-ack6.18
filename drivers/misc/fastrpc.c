@@ -2344,10 +2344,10 @@ static int fastrpc_compat_getinfo(unsigned long arg)
 	if (copy_from_user(&info, argp, sizeof(info)))
 		return -EFAULT;
 
-	if (info != ADSP_DOMAIN_ID)
+	if (info != ADSP_DOMAIN_ID && info != SDSP_DOMAIN_ID)
 		return -EINVAL;
 
-	/* Report that the SMMU is enabled for the ADSP. */
+	/* Report that the SMMU is enabled for the ADSP/SDSP. */
 	info = 1;
 	if (copy_to_user(argp, &info, sizeof(info)))
 		return -EFAULT;
