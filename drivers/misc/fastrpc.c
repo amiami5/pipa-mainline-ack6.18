@@ -8,6 +8,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/dma-resv.h>
 #include <linux/idr.h>
+#include <linux/kobject.h>
 #include <linux/list.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
@@ -288,6 +289,7 @@ struct fastrpc_channel_ctx {
 	struct fastrpc_device *fdevice;
 	struct fastrpc_device *compat_fdevice;
 	struct fastrpc_device *compat_secure_fdevice;
+	struct kobject *boot_slpi_obj;
 	struct list_head invoke_interrupted_mmaps;
 	bool secure;
 	bool unsigned_support;
@@ -2218,8 +2220,8 @@ static int fastrpc_mem_map_impl(struct fastrpc_user *fl,
 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_MEM_MAP, 3, 1);
 	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE, sc, &args[0]);
 	if (err) {
-		dev_err(dev, "mem mmap error, fd %d, vaddr %llx, size %lld\n",
-			req->fd, req->vaddrin, map->len);
+		dev_err(dev, "mem mmap error %d, fd %d, vaddr %llx, size %lld\n",
+			err, req->fd, req->vaddrin, map->len);
 		goto err_invoke;
 	}
 
@@ -2754,7 +2756,7 @@ static const struct file_operations fastrpc_compat_fops = {
 
 static int fastrpc_compat_device_register(struct device *dev,
 					  struct fastrpc_channel_ctx *cctx,
-					  bool is_secured)
+					  const char *name, bool is_secured)
 {
 	struct fastrpc_device *fdev;
 	int err;
@@ -2767,7 +2769,7 @@ static int fastrpc_compat_device_register(struct device *dev,
 	fdev->cctx = cctx;
 	fdev->miscdev.minor = MISC_DYNAMIC_MINOR;
 	fdev->miscdev.fops = &fastrpc_compat_fops;
-	fdev->miscdev.name = is_secured ? "adsprpc-smd-secure" : "adsprpc-smd";
+	fdev->miscdev.name = name;
 
 	err = misc_register(&fdev->miscdev);
 	if (err)
@@ -3039,10 +3041,20 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	dev_set_drvdata(&rpdev->dev, data);
 
 	if (domain_id == ADSP_DOMAIN_ID) {
-		if (fastrpc_compat_device_register(rdev, data, false))
+		if (fastrpc_compat_device_register(rdev, data, "adsprpc-smd",
+						   false))
 			dev_warn(rdev, "failed to register adsprpc-smd\n");
-		if (fastrpc_compat_device_register(rdev, data, true))
+		if (fastrpc_compat_device_register(rdev, data,
+						   "adsprpc-smd-secure", true))
 			dev_warn(rdev, "failed to register adsprpc-smd-secure\n");
+	} else if (domain_id == SDSP_DOMAIN_ID) {
+		if (fastrpc_compat_device_register(rdev, data, "sdsprpc-smd",
+						   true))
+			dev_warn(rdev, "failed to register sdsprpc-smd\n");
+		data->boot_slpi_obj = kobject_create_and_add("boot_slpi",
+							     kernel_kobj);
+		if (!data->boot_slpi_obj)
+			dev_warn(rdev, "failed to create /sys/kernel/boot_slpi\n");
 	}
 
 	err = of_platform_populate(rdev->of_node, NULL, NULL, rdev);
@@ -3052,6 +3064,8 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	return 0;
 
 err_deregister_fdev:
+	if (data->boot_slpi_obj)
+		kobject_put(data->boot_slpi_obj);
 	if (data->compat_fdevice)
 		misc_deregister(&data->compat_fdevice->miscdev);
 	if (data->compat_secure_fdevice)
@@ -3095,6 +3109,9 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 	list_for_each_entry(user, &cctx->users, user)
 		fastrpc_notify_users(user);
 	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	if (cctx->boot_slpi_obj)
+		kobject_put(cctx->boot_slpi_obj);
 
 	if (cctx->compat_fdevice)
 		misc_deregister(&cctx->compat_fdevice->miscdev);
