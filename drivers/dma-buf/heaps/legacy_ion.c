@@ -14,6 +14,7 @@
 
 /* Legacy ION_IOC_FREE ioctl number (struct ion_handle_data { int handle; }) */
 #define PIPA_ION_IOC_FREE	_IOWR('I', 1, int)
+#define PIPA_ION_KNOWN_HEAPS_MASK	(BIT(19) | BIT(22) | BIT(25) | BIT(27))
 
 static const struct ion_heap_data pipa_ion_heaps[] = {
 	{ .name = "qsecom_ta", .heap_id = 19 },
@@ -34,20 +35,25 @@ static long pipa_ion_alloc(void __user *argp)
 	if (!data.len || data.len > SIZE_MAX - PAGE_SIZE + 1 || data.unused ||
 	    data.flags & ~1U)
 		return -EINVAL;
+	if (data.heap_id_mask & ~PIPA_ION_KNOWN_HEAPS_MASK)
+		return -EINVAL;
 	for (i = 0; i < ARRAY_SIZE(pipa_ion_heaps); i++) {
 		if (data.heap_id_mask & BIT(pipa_ion_heaps[i].heap_id)) {
-			name = pipa_ion_heaps[i].name;
+			u32 id = pipa_ion_heaps[i].heap_id;
+
+			/*
+			 * Map adsp (22) and system (25) heaps to dma-buf
+			 * system/system-uncached based on ION cached flag (bit 0).
+			 */
+			if (id == 22 || id == 25)
+				name = (data.flags & 1) ? "system" : "system-uncached";
+			else
+				name = pipa_ion_heaps[i].name;
 			break;
 		}
 	}
 	if (!name)
 		return -EINVAL;
-	/* Map adsp heap (22) to system/system-uncached dma-buf heap. */
-	if (data.heap_id_mask & BIT(22))
-		name = (data.flags & 1) ? "system" : "system-uncached";
-	/* Qualcomm ION bit 0 selects cached memory for the system heap. */
-	else if ((data.heap_id_mask & BIT(25)) && !(data.flags & 1))
-		name = "system-uncached";
 	heap = dma_heap_find(name);
 	if (!heap)
 		return -ENODEV;
