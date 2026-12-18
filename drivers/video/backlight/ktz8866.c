@@ -211,6 +211,8 @@ static int ktz8866_probe(struct i2c_client *client)
 	props.type = BACKLIGHT_RAW;
 	props.max_brightness = ktz->pipa ? 4095 : MAX_BRIGHTNESS;
 	props.brightness = ktz->pipa ? 307 : DEFAULT_BRIGHTNESS;
+	if (ktz->pipa)
+		props.power = BACKLIGHT_POWER_OFF;
 	props.scale = BACKLIGHT_SCALE_LINEAR;
 
 	/* The pipa vendor Light HAL discovers this standard panel name. */
