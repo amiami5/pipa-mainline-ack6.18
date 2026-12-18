@@ -2336,16 +2336,78 @@ static_assert(sizeof(struct adsp_ioctl_munmap_64) == 16);
 static_assert(sizeof(struct adsp_ioctl_control) == 12);
 static_assert(sizeof(struct adsp_ioctl_dsp_capabilities) == 32);
 
-static int fastrpc_compat_getinfo(unsigned long arg)
+static DEFINE_SPINLOCK(fastrpc_compat_lock);
+static struct fastrpc_channel_ctx *fastrpc_compat_sdsp_cctx;
+
+static int fastrpc_compat_rebind_domain(struct fastrpc_user *fl, int domain_id)
+{
+	struct fastrpc_channel_ctx *old_cctx = fl->cctx;
+	struct fastrpc_channel_ctx *new_cctx = NULL;
+	struct fastrpc_session_ctx *old_sctx = fl->sctx;
+	struct fastrpc_session_ctx *new_sctx;
+	int old_client_id = fl->client_id;
+	unsigned long flags;
+
+	if (old_cctx->domain_id == domain_id)
+		return 0;
+
+	if (domain_id != SDSP_DOMAIN_ID)
+		return -EINVAL;
+
+	if (fl->init_mem || !list_empty(&fl->maps) || !list_empty(&fl->mmaps) ||
+	    !list_empty(&fl->pending) || !list_empty(&fl->interrupted))
+		return -EBUSY;
+
+	spin_lock_irqsave(&fastrpc_compat_lock, flags);
+	if (fastrpc_compat_sdsp_cctx && fastrpc_compat_sdsp_cctx->rpdev) {
+		new_cctx = fastrpc_compat_sdsp_cctx;
+		kref_get(&new_cctx->refcount);
+	}
+	spin_unlock_irqrestore(&fastrpc_compat_lock, flags);
+
+	if (!new_cctx)
+		return -ENODEV;
+
+	fl->cctx = new_cctx;
+	new_sctx = fastrpc_session_alloc(fl);
+	if (!new_sctx) {
+		fl->cctx = old_cctx;
+		fl->client_id = old_client_id;
+		fastrpc_channel_ctx_put(new_cctx);
+		return -EBUSY;
+	}
+
+	spin_lock_irqsave(&old_cctx->lock, flags);
+	list_del(&fl->user);
+	spin_unlock_irqrestore(&old_cctx->lock, flags);
+	fastrpc_session_free(old_cctx, old_sctx);
+
+	fl->sctx = new_sctx;
+	spin_lock_irqsave(&new_cctx->lock, flags);
+	list_add_tail(&fl->user, &new_cctx->users);
+	spin_unlock_irqrestore(&new_cctx->lock, flags);
+
+	fastrpc_channel_ctx_put(old_cctx);
+	return 0;
+}
+
+static int fastrpc_compat_getinfo(struct fastrpc_user *fl, unsigned long arg)
 {
 	void __user *argp = (void __user *)arg;
 	u32 info;
+	int err;
 
 	if (copy_from_user(&info, argp, sizeof(info)))
 		return -EFAULT;
 
 	if (info != ADSP_DOMAIN_ID && info != SDSP_DOMAIN_ID)
 		return -EINVAL;
+
+	if (info == SDSP_DOMAIN_ID) {
+		err = fastrpc_compat_rebind_domain(fl, SDSP_DOMAIN_ID);
+		if (err)
+			return err;
+	}
 
 	/* Report that the SMMU is enabled for the ADSP/SDSP. */
 	info = 1;
@@ -2749,7 +2811,7 @@ static long fastrpc_compat_ioctl(struct file *file, unsigned int cmd,
 		err = fastrpc_compat_munmap(fl, cmd, arg);
 		break;
 	case ADSPRPC_IOC_GETINFO:
-		err = fastrpc_compat_getinfo(arg);
+		err = fastrpc_compat_getinfo(fl, arg);
 		break;
 	case ADSPRPC_IOC_SETMODE:
 		err = fastrpc_compat_setmode(arg);
@@ -3068,6 +3130,8 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 						   "adsprpc-smd-secure", true))
 			dev_warn(rdev, "failed to register adsprpc-smd-secure\n");
 	} else if (domain_id == SDSP_DOMAIN_ID) {
+		unsigned long cflags;
+
 		if (fastrpc_compat_device_register(rdev, data, "sdsprpc-smd",
 						   true))
 			dev_warn(rdev, "failed to register sdsprpc-smd\n");
@@ -3075,6 +3139,9 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 							     kernel_kobj);
 		if (!data->boot_slpi_obj)
 			dev_warn(rdev, "failed to create /sys/kernel/boot_slpi\n");
+		spin_lock_irqsave(&fastrpc_compat_lock, cflags);
+		fastrpc_compat_sdsp_cctx = data;
+		spin_unlock_irqrestore(&fastrpc_compat_lock, cflags);
 	}
 
 	err = of_platform_populate(rdev->of_node, NULL, NULL, rdev);
@@ -3084,6 +3151,14 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	return 0;
 
 err_deregister_fdev:
+	if (domain_id == SDSP_DOMAIN_ID) {
+		unsigned long cflags;
+
+		spin_lock_irqsave(&fastrpc_compat_lock, cflags);
+		if (fastrpc_compat_sdsp_cctx == data)
+			fastrpc_compat_sdsp_cctx = NULL;
+		spin_unlock_irqrestore(&fastrpc_compat_lock, cflags);
+	}
 	if (data->boot_slpi_obj)
 		kobject_put(data->boot_slpi_obj);
 	if (data->compat_fdevice)
@@ -3129,6 +3204,13 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 	list_for_each_entry(user, &cctx->users, user)
 		fastrpc_notify_users(user);
 	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	if (cctx->domain_id == SDSP_DOMAIN_ID) {
+		spin_lock_irqsave(&fastrpc_compat_lock, flags);
+		if (fastrpc_compat_sdsp_cctx == cctx)
+			fastrpc_compat_sdsp_cctx = NULL;
+		spin_unlock_irqrestore(&fastrpc_compat_lock, flags);
+	}
 
 	if (cctx->boot_slpi_obj)
 		kobject_put(cctx->boot_slpi_obj);
