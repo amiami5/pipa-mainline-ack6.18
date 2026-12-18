@@ -124,6 +124,15 @@ extern "C" {
 #define  DRM_MODE_FLAG_PIC_AR_256_135 \
 			(DRM_MODE_PICTURE_ASPECT_256_135<<19)
 
+#ifndef __KERNEL__
+/* Downstream QCOM flags for qcom-caf display HAL compatibility */
+#define  DRM_MODE_FLAG_SUPPORTS_RGB		(1<<23)
+#define  DRM_MODE_FLAG_SUPPORTS_YUV		(1<<24)
+#define  DRM_MODE_FLAG_VID_MODE_PANEL		(1<<29)
+#define  DRM_MODE_FLAG_CMD_MODE_PANEL		(1<<30)
+#define  DRM_MODE_FLAG_SEAMLESS			(1<<31)
+#endif
+
 #define  DRM_MODE_FLAG_ALL	(DRM_MODE_FLAG_PHSYNC |		\
 				 DRM_MODE_FLAG_NHSYNC |		\
 				 DRM_MODE_FLAG_PVSYNC |		\
