@@ -46,6 +46,20 @@
 #define SND_AUDIOCODEC_OPUS_RAW              ((__u32) 0x00000011)
 #define SND_AUDIOCODEC_MAX                   SND_AUDIOCODEC_OPUS_RAW
 
+#ifndef __KERNEL__
+/* Downstream QCOM compress offload flags/codecs for qcom-caf audio HAL */
+#define COMPRESSED_TIMESTAMP_FLAG            0x0001
+#define COMPRESSED_PERF_MODE_FLAG            0x0002
+#define SND_AUDIOCODEC_MP2                   ((__u32) 0x00000013)
+#define SND_AUDIOCODEC_AC3                   ((__u32) 0x00000015)
+#define SND_AUDIOCODEC_WMA_PRO               ((__u32) 0x00000017)
+#define SND_AUDIOCODEC_DTS                   ((__u32) 0x00000018)
+#define SND_AUDIOCODEC_EAC3                  ((__u32) 0x00000019)
+#define SND_AUDIOCODEC_DSD                   ((__u32) 0x00000022)
+#define SND_AUDIOCODEC_APTX                  ((__u32) 0x00000023)
+#define SND_AUDIOCODEC_TRUEHD                ((__u32) 0x00000024)
+#endif
+
 /*
  * Profile and modes are listed with bit masks. This allows for a
  * more compact representation of fields that will not evolve
@@ -213,7 +227,19 @@
 
 struct snd_enc_wma {
 	__u32 super_block_align; /* WMA Type-specific data */
+#ifndef __KERNEL__
+	__u32 bits_per_sample;
+	__u32 channelmask;
+	__u32 encodeopt;
+	__u32 encodeopt1;
+	__u32 encodeopt2;
+	__u32 avg_bit_rate;
+#endif
 };
+
+#ifndef __KERNEL__
+#define SND_ENC_WMA_EXTENTED_SUPPORT
+#endif
 
 
 /**
@@ -298,6 +324,14 @@ struct snd_dec_flac {
 	__u16 reserved;
 } __attribute__((packed, aligned(4)));
 
+#ifndef __KERNEL__
+#define SND_DEC_FLAC_SUPPORTED
+
+struct snd_dec_vorbis {
+	__u32 bit_stream_fmt;
+};
+#endif
+
 struct snd_dec_wma {
 	__u32 encoder_option;
 	__u32 adv_encoder_option;
@@ -305,6 +339,7 @@ struct snd_dec_wma {
 	__u32 reserved;
 } __attribute__((packed, aligned(4)));
 
+#ifdef __KERNEL__
 struct snd_dec_alac {
 	__u32 frame_length;
 	__u8 compatible_version;
@@ -314,6 +349,22 @@ struct snd_dec_alac {
 	__u32 max_run;
 	__u32 max_frame_bytes;
 } __attribute__((packed, aligned(4)));
+#else
+struct snd_dec_alac {
+	__u32 frame_length;
+	__u8 compatible_version;
+	__u8 bit_depth;
+	__u8 pb;
+	__u8 mb;
+	__u8 kb;
+	__u8 num_channels;
+	__u16 max_run;
+	__u32 max_frame_bytes;
+	__u32 avg_bit_rate;
+	__u32 sample_rate;
+	__u32 channel_layout_tag;
+};
+#endif
 
 struct snd_dec_ape {
 	__u16 compatible_version;
@@ -322,8 +373,21 @@ struct snd_dec_ape {
 	__u32 blocks_per_frame;
 	__u32 final_frame_blocks;
 	__u32 total_frames;
+#ifndef __KERNEL__
+	__u16 bits_per_sample;
+	__u16 num_channels;
+	__u32 sample_rate;
+#endif
 	__u32 seek_table_present;
 } __attribute__((packed, aligned(4)));
+
+#ifndef __KERNEL__
+struct snd_dec_aptx {
+	__u32 lap;
+	__u32 uap;
+	__u32 nap;
+};
+#endif
 
 /**
  * struct snd_dec_opus - Opus decoder parameters (raw opus packets)
@@ -376,6 +440,14 @@ union snd_codec_options {
 	struct {
 		__u32 out_sample_rate;
 	} src_d;
+#ifndef __KERNEL__
+	/* Downstream QCOM qcom-caf audio HAL union members (all <= 64 bytes) */
+	struct snd_dec_flac flac_dec;
+	struct snd_dec_vorbis vorbis_dec;
+	struct snd_dec_alac alac;
+	struct snd_dec_ape ape;
+	struct snd_dec_aptx aptx_dec;
+#endif
 } __attribute__((packed, aligned(4)));
 
 struct snd_codec_desc_src {
@@ -468,8 +540,26 @@ struct snd_codec {
 	__u32 format;
 	__u32 align;
 	union snd_codec_options options;
+#ifdef __KERNEL__
 	__u32 pcm_format;
 	__u32 reserved[2];
+#else
+	/* Downstream QCOM qcom-caf audio HAL layout (same 12-byte tail size) */
+	__u32 compr_passthr;
+	__u32 flags;
+	__u32 reserved[1];
+#endif
 } __attribute__((packed, aligned(4)));
+
+#ifndef __KERNEL__
+#define SND_CODEC_COMPRESS_PASSTHROUGH
+
+struct snd_codec_metadata {
+	__u32 length;
+	__u32 offset;
+	__u64 timestamp;
+	__u32 reserved[4];
+};
+#endif
 
 #endif
