@@ -95,43 +95,15 @@ struct adsp_ioctl_munmap_64 {
 	__u64 size;
 };
 
-struct adsp_ioctl_munmap_fd {
-	__s32 fd;
-	__u32 flags;
-	__u64 va;
-	__s64 len;
-};
-
-struct adsp_ioctl_perf {
-	__u64 data;
-	__u32 numkeys;
-	__u64 keys;
-};
-
-struct adsp_ctrl_latency {
-	__u32 enable;
-	__u32 latency;
-};
-
 struct adsp_ctrl_kalloc {
 	__u32 kalloc_support;
-};
-
-struct adsp_ctrl_wakelock {
-	__u32 enable;
-};
-
-struct adsp_ctrl_pm {
-	__u32 timeout;
 };
 
 struct adsp_ioctl_control {
 	__u32 req;
 	union {
-		struct adsp_ctrl_latency lp;
 		struct adsp_ctrl_kalloc kalloc;
-		struct adsp_ctrl_wakelock wp;
-		struct adsp_ctrl_pm pm;
+		__u32 reserved[2];
 	};
 };
 
@@ -155,11 +127,7 @@ struct adsp_ioctl_dsp_capabilities {
 #define ADSPRPC_MODE_SESSION	4
 
 /* CONTROL requests (struct adsp_ioctl_control.req) */
-#define ADSPRPC_CONTROL_LATENCY		1
-#define ADSPRPC_CONTROL_SMMU		2
 #define ADSPRPC_CONTROL_KALLOC		3
-#define ADSPRPC_CONTROL_WAKELOCK	4
-#define ADSPRPC_CONTROL_PM		5
 #define ADSPRPC_CONTROL_DSPPROCESS_CLEAN	6
 
 #define ADSPRPC_IOC_INVOKE		_IOWR('R', 1, struct adsp_ioctl_invoke)
@@ -170,11 +138,9 @@ struct adsp_ioctl_dsp_capabilities {
 #define ADSPRPC_IOC_INIT		_IOWR('R', 6, struct adsp_ioctl_init)
 #define ADSPRPC_IOC_INVOKE_ATTRS		_IOWR('R', 7, struct adsp_ioctl_invoke_attrs)
 #define ADSPRPC_IOC_GETINFO		_IOWR('R', 8, __u32)
-#define ADSPRPC_IOC_GETPERF		_IOWR('R', 9, struct adsp_ioctl_perf)
 #define ADSPRPC_IOC_INIT_ATTRS		_IOWR('R', 10, struct adsp_ioctl_init_attrs)
 #define ADSPRPC_IOC_INVOKE_CRC		_IOWR('R', 11, struct adsp_ioctl_invoke_crc)
 #define ADSPRPC_IOC_CONTROL		_IOWR('R', 12, struct adsp_ioctl_control)
-#define ADSPRPC_IOC_MUNMAP_FD		_IOWR('R', 13, struct adsp_ioctl_munmap_fd)
 #define ADSPRPC_IOC_MMAP_64		_IOWR('R', 14, struct adsp_ioctl_mmap_64)
 #define ADSPRPC_IOC_MUNMAP_64		_IOWR('R', 15, struct adsp_ioctl_munmap_64)
 #define ADSPRPC_IOC_GET_DSP_INFO	_IOWR('R', 16, struct adsp_ioctl_dsp_capabilities)

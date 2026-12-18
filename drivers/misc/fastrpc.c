@@ -58,8 +58,6 @@ static struct device *pipa_fastrpc_dma_dev;
 #define ADSP_MMAP_DMA_BUFFER  6
 /* Add memory to userPD pool, for user heap */
 #define ADSP_MMAP_ADD_PAGES 0x1000
-/* Add memory to userPD pool, for LLC heap */
-#define ADSP_MMAP_ADD_PAGES_LLC 0x3000
 
 #define DSP_UNSUPPORTED_API (0x80000414)
 /* MAX NUMBER of DSP ATTRIBUTES SUPPORTED */
@@ -562,6 +560,7 @@ static void fastrpc_context_free(struct kref *ref)
 	idr_remove(&cctx->ctx_idr, ctx->ctxid >> 4);
 	spin_unlock_irqrestore(&cctx->lock, flags);
 
+	kfree(ctx->args);
 	kfree(ctx->maps);
 	kfree(ctx->olaps);
 	kfree(ctx);
@@ -701,7 +700,14 @@ static struct fastrpc_invoke_ctx *fastrpc_context_alloc(
 			kfree(ctx);
 			return ERR_PTR(-ENOMEM);
 		}
-		ctx->args = args;
+		ctx->args = kmemdup(args, ctx->nscalars * sizeof(*args),
+				    GFP_KERNEL);
+		if (!ctx->args) {
+			kfree(ctx->olaps);
+			kfree(ctx->maps);
+			kfree(ctx);
+			return ERR_PTR(-ENOMEM);
+		}
 		fastrpc_get_buff_overlaps(ctx);
 	}
 
@@ -741,6 +747,7 @@ err_idr:
 	spin_unlock(&user->lock);
 	fastrpc_user_put(user);
 	fastrpc_channel_ctx_put(cctx);
+	kfree(ctx->args);
 	kfree(ctx->maps);
 	kfree(ctx->olaps);
 	kfree(ctx);
@@ -1377,44 +1384,6 @@ static int fastrpc_init_create_static_process_impl(struct fastrpc_user *fl,
 	unsigned long flags;
 	bool sent_heap = false;
 
-	if (!cctx->remote_heap_addr || !cctx->remote_heap_size) {
-		/*
-		 * The vendor ABI supplies the heap size (init->memlen) and
-		 * expects the kernel to hand the PD a mapped region.  The DT
-		 * of this platform has no reserved remote heap, so allocate
-		 * one for the channel lifetime.
-		 */
-		if (!init->memlen) {
-			dev_err(fl->sctx->dev,
-				"remote heap memory region is not added\n");
-			return -ENOMEM;
-		}
-		if (init->memlen > ADSPRPC_REMOTE_HEAP_MAX) {
-			dev_err(fl->sctx->dev,
-				"remote heap size %u exceeds limit\n",
-				init->memlen);
-			return -EINVAL;
-		}
-		heap = READ_ONCE(cctx->compat_remote_heap);
-		if (!heap) {
-			err = fastrpc_buf_alloc(fl, fl->sctx->dev,
-						init->memlen, &heap);
-			if (err)
-				return err;
-			spin_lock_irqsave(&cctx->lock, flags);
-			if (cctx->compat_remote_heap) {
-				struct fastrpc_buf *existing = cctx->compat_remote_heap;
-
-				spin_unlock_irqrestore(&cctx->lock, flags);
-				fastrpc_buf_free(heap);
-				heap = existing;
-			} else {
-				WRITE_ONCE(cctx->compat_remote_heap, heap);
-				spin_unlock_irqrestore(&cctx->lock, flags);
-			}
-		}
-	}
-
 	args = kcalloc(FASTRPC_CREATE_STATIC_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
@@ -1428,6 +1397,46 @@ static int fastrpc_init_create_static_process_impl(struct fastrpc_user *fl,
 	if (IS_ERR(name)) {
 		err = PTR_ERR(name);
 		goto err;
+	}
+
+	if (!cctx->remote_heap_addr || !cctx->remote_heap_size) {
+		/*
+		 * The vendor ABI supplies the heap size (init->memlen) and
+		 * expects the kernel to hand the PD a mapped region.  The DT
+		 * of this platform has no reserved remote heap, so allocate
+		 * one for the channel lifetime after validating user inputs.
+		 */
+		if (!init->memlen) {
+			dev_err(fl->sctx->dev,
+				"remote heap memory region is not added\n");
+			err = -ENOMEM;
+			goto err_name;
+		}
+		if (init->memlen > ADSPRPC_REMOTE_HEAP_MAX) {
+			dev_err(fl->sctx->dev,
+				"remote heap size %u exceeds limit\n",
+				init->memlen);
+			err = -EINVAL;
+			goto err_name;
+		}
+		heap = READ_ONCE(cctx->compat_remote_heap);
+		if (!heap) {
+			err = fastrpc_buf_alloc(fl, fl->sctx->dev,
+						init->memlen, &heap);
+			if (err)
+				goto err_name;
+			spin_lock_irqsave(&cctx->lock, flags);
+			if (cctx->compat_remote_heap) {
+				struct fastrpc_buf *existing = cctx->compat_remote_heap;
+
+				spin_unlock_irqrestore(&cctx->lock, flags);
+				fastrpc_buf_free(heap);
+				heap = existing;
+			} else {
+				WRITE_ONCE(cctx->compat_remote_heap, heap);
+				spin_unlock_irqrestore(&cctx->lock, flags);
+			}
+		}
 	}
 	inbuf.client_id = fl->client_id;
 	inbuf.namelen = init->namelen;
@@ -1489,6 +1498,7 @@ err_invoke:
 		cctx->audio_init_mem = false;
 		spin_unlock_irqrestore(&cctx->lock, flags);
 	}
+err_name:
 	kfree(name);
 err:
 	kfree(args);
@@ -1806,15 +1816,11 @@ static int fastrpc_dmabuf_alloc(struct fastrpc_user *fl, char __user *argp)
 static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 {
 	struct fastrpc_invoke_args args[1];
-	/*
-	 * The downstream PROCESS_GROUP attach payload is the caller tgid
-	 * (adsprpc.c: int tgid = fl->tgid), not the fastrpc session id.
-	 */
-	int tgid = task_tgid_nr(current);
+	int client_id = fl->client_id;
 	u32 sc;
 
-	args[0].ptr = (u64)(uintptr_t) &tgid;
-	args[0].length = sizeof(tgid);
+	args[0].ptr = (u64)(uintptr_t) &client_id;
+	args[0].length = sizeof(client_id);
 	args[0].fd = -1;
 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_ATTACH, 1, 0);
 	fl->pd = pd;
@@ -2366,8 +2372,12 @@ static int fastrpc_compat_init(struct fastrpc_user *fl, unsigned int cmd,
 
 	switch (uinit.init.flags) {
 	case ADSPRPC_INIT_ATTACH:
+		if (!fl->is_secure_dev)
+			return -ECONNREFUSED;
 		return fastrpc_init_attach(fl, ROOT_PD);
 	case ADSPRPC_INIT_ATTACH_SENSORS:
+		if (!fl->is_secure_dev)
+			return -ECONNREFUSED;
 		return fastrpc_init_attach(fl, SENSORS_PD);
 	case ADSPRPC_INIT_CREATE:
 		memset(&create, 0, sizeof(create));
@@ -2384,6 +2394,8 @@ static int fastrpc_compat_init(struct fastrpc_user *fl, unsigned int cmd,
 		create.file = uinit.init.file;
 		return fastrpc_init_create_process_impl(fl, &create);
 	case ADSPRPC_INIT_CREATE_STATIC:
+		if (!fl->is_secure_dev)
+			return -ECONNREFUSED;
 		memset(&create_static, 0, sizeof(create_static));
 		create_static.namelen = uinit.init.filelen;
 		create_static.memlen = uinit.init.memlen;
@@ -2497,11 +2509,6 @@ static int fastrpc_compat_invoke(struct fastrpc_user *fl, unsigned int cmd,
 	 * raw memcpy() on user-supplied pointers.
 	 */
 	err = fastrpc_internal_invoke(fl, false, u.inv.handle, u.inv.sc, fargs);
-
-	if (!err && nscalars &&
-	    copy_to_user((void __user *)(uintptr_t)u.inv.pra, args,
-			 nscalars * sizeof(*args)))
-		err = -EFAULT;
 out:
 	kfree(fds);
 	kfree(fargs);
@@ -2548,6 +2555,7 @@ static int fastrpc_compat_mmap(struct fastrpc_user *fl, unsigned int cmd,
 	} else {
 		memset(&mem_map, 0, sizeof(mem_map));
 		mem_map.fd = fd;
+		mem_map.flags = flags;
 		mem_map.vaddrin = vaddrin;
 		mem_map.length = size;
 		err = fastrpc_mem_map_impl(fl, &mem_map, NULL);
@@ -2680,6 +2688,9 @@ static int fastrpc_compat_get_dsp_info(unsigned long arg)
 
 	if (copy_from_user(&cap, argp, sizeof(cap)))
 		return -EFAULT;
+
+	if (cap.domain != ADSP_DOMAIN_ID)
+		return -EINVAL;
 
 	memset(cap.dsp_attributes, 0, sizeof(cap.dsp_attributes));
 	cap.dsp_attributes[0] = 1;
@@ -3118,6 +3129,18 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 			dev_err(&rpdev->dev,
 				"Failed to assign memory back to HLOS: addr %pa size %#llx err %d\n",
 				&cctx->remote_heap_addr, cctx->remote_heap_size, err);
+	}
+
+	{
+		struct fastrpc_buf *heap;
+
+		spin_lock_irqsave(&cctx->lock, flags);
+		heap = cctx->compat_remote_heap;
+		WRITE_ONCE(cctx->compat_remote_heap, NULL);
+		cctx->audio_init_mem = false;
+		spin_unlock_irqrestore(&cctx->lock, flags);
+		if (heap)
+			fastrpc_buf_free(heap);
 	}
 
 	of_platform_depopulate(&rpdev->dev);
