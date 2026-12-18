@@ -521,6 +521,123 @@ struct drm_msm_submitqueue_query {
 #define DRM_IOCTL_MSM_SUBMITQUEUE_QUERY  DRM_IOW (DRM_COMMAND_BASE + DRM_MSM_SUBMITQUEUE_QUERY, struct drm_msm_submitqueue_query)
 #define DRM_IOCTL_MSM_VM_BIND          DRM_IOWR(DRM_COMMAND_BASE + DRM_MSM_VM_BIND, struct drm_msm_vm_bind)
 
+#ifndef __KERNEL__
+/* QCOM downstream display HAL compatibility definitions */
+#define DRM_EDID_CLRMETRY_xvYCC_601      (1 << 0)
+#define DRM_EDID_CLRMETRY_xvYCC_709      (1 << 1)
+#define DRM_EDID_CLRMETRY_sYCC_601       (1 << 2)
+#define DRM_EDID_CLRMETRY_ADOBE_YCC_601  (1 << 3)
+#define DRM_EDID_CLRMETRY_ADOBE_RGB      (1 << 4)
+#define DRM_EDID_CLRMETRY_BT2020_CYCC    (1 << 5)
+#define DRM_EDID_CLRMETRY_BT2020_YCC     (1 << 6)
+#define DRM_EDID_CLRMETRY_BT2020_RGB     (1 << 7)
+#define DRM_EDID_CLRMETRY_DCI_P3         (1 << 15)
+
+#define HDR_PRIMARIES_COUNT              3
+#define HDR_EOTF_SDR_LUM_RANGE           0x0
+#define HDR_EOTF_HDR_LUM_RANGE           0x1
+#define HDR_EOTF_SMTPE_ST2084            0x2
+#define HDR_EOTF_HLG                     0x3
+
+#define DRM_MSM_EXT_HDR_METADATA
+#define DRM_MSM_EXT_HDR_PLUS_METADATA
+struct drm_msm_ext_hdr_metadata {
+	__u32 hdr_state;
+	__u32 eotf;
+	__u32 hdr_supported;
+	__u32 display_primaries_x[HDR_PRIMARIES_COUNT];
+	__u32 display_primaries_y[HDR_PRIMARIES_COUNT];
+	__u32 white_point_x;
+	__u32 white_point_y;
+	__u32 max_luminance;
+	__u32 min_luminance;
+	__u32 max_content_light_level;
+	__u32 max_average_light_level;
+	__u64 hdr_plus_payload;
+	__u32 hdr_plus_payload_size;
+};
+
+#define DRM_MSM_EXT_HDR_PROPERTIES
+#define DRM_MSM_EXT_HDR_PLUS_PROPERTIES
+struct drm_msm_ext_hdr_properties {
+	__u8 hdr_metadata_type_one;
+	__u32 hdr_supported;
+	__u32 hdr_eotf;
+	__u32 hdr_max_luminance;
+	__u32 hdr_avg_luminance;
+	__u32 hdr_min_luminance;
+	__u32 hdr_plus_supported;
+};
+
+#define DISPLAY_PRIMARIES_WX  0
+#define DISPLAY_PRIMARIES_WY  1
+#define DISPLAY_PRIMARIES_RX  2
+#define DISPLAY_PRIMARIES_RY  3
+#define DISPLAY_PRIMARIES_GX  4
+#define DISPLAY_PRIMARIES_GY  5
+#define DISPLAY_PRIMARIES_BX  6
+#define DISPLAY_PRIMARIES_BY  7
+#define DISPLAY_PRIMARIES_MAX 8
+
+struct drm_panel_hdr_properties {
+	__u32 hdr_enabled;
+	__u32 display_primaries[DISPLAY_PRIMARIES_MAX];
+	__u32 peak_brightness;
+	__u32 blackness_level;
+};
+
+struct drm_msm_event_req {
+	__u32 object_id;
+	__u32 object_type;
+	__u32 event;
+	__u64 client_context;
+	__u32 index;
+};
+
+struct drm_msm_event_resp {
+	struct drm_event base;
+	struct drm_msm_event_req info;
+	__u8 data[];
+};
+
+struct drm_msm_power_ctrl {
+	__u32 enable;
+	__u32 flags;
+};
+
+#define MSM_INFO_IOVA                  0x01
+#define MSM_INFO_FLAGS                 (MSM_INFO_IOVA)
+
+#define DRM_SDE_WB_CONFIG              0x40
+#define DRM_MSM_REGISTER_EVENT         0x41
+#define DRM_MSM_DEREGISTER_EVENT       0x42
+#define DRM_MSM_RMFB2                  0x43
+#define DRM_MSM_POWER_CTRL             0x44
+
+#define DRM_EVENT_HISTOGRAM            0x80000000
+#define DRM_EVENT_AD_BACKLIGHT         0x80000001
+#define DRM_EVENT_CRTC_POWER           0x80000002
+#define DRM_EVENT_SYS_BACKLIGHT        0x80000003
+#define DRM_EVENT_SDE_POWER            0x80000004
+#define DRM_EVENT_IDLE_NOTIFY          0x80000005
+#define DRM_EVENT_PANEL_DEAD           0x80000006
+#define DRM_EVENT_SDE_HW_RECOVERY      0X80000007
+#define DRM_EVENT_LTM_HIST             0X80000008
+#define DRM_EVENT_LTM_WB_PB            0X80000009
+#define DRM_EVENT_LTM_OFF              0X8000000A
+
+#define DRM_IOCTL_SDE_WB_CONFIG \
+	DRM_IOW((DRM_COMMAND_BASE + DRM_SDE_WB_CONFIG), struct sde_drm_wb_cfg)
+#define DRM_IOCTL_MSM_REGISTER_EVENT   DRM_IOW((DRM_COMMAND_BASE + \
+			DRM_MSM_REGISTER_EVENT), struct drm_msm_event_req)
+#define DRM_IOCTL_MSM_DEREGISTER_EVENT DRM_IOW((DRM_COMMAND_BASE + \
+			DRM_MSM_DEREGISTER_EVENT), struct drm_msm_event_req)
+#define DRM_IOCTL_MSM_RMFB2            DRM_IOW((DRM_COMMAND_BASE + \
+			DRM_MSM_RMFB2), unsigned int)
+#define DRM_IOCTL_MSM_POWER_CTRL       DRM_IOW((DRM_COMMAND_BASE + \
+			DRM_MSM_POWER_CTRL), struct drm_msm_power_ctrl)
+#endif /* !__KERNEL__ */
+
 #if defined(__cplusplus)
 }
 #endif
