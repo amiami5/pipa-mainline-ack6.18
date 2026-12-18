@@ -2280,7 +2280,7 @@ CONFIG_PIPA_WLAN_CTRL=y
 # CONFIG_AMD_SBRMI_I2C is not set
 # end of Misc devices
 
-CONFIG_PIPA_MILLET=y
+# CONFIG_PIPA_MILLET is not set
 
 #
 # SCSI device support
