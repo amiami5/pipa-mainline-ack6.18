@@ -197,7 +197,8 @@ static int pipa_pd_contract_check(int *contract_uv)
 		ret = -ENODEV;
 	if (!ret) {
 		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_USB_TYPE, &val);
-		if (!ret && val.intval != POWER_SUPPLY_USB_TYPE_PD)
+		if (!ret && val.intval != POWER_SUPPLY_USB_TYPE_PD &&
+		    val.intval != POWER_SUPPLY_USB_TYPE_PD_PPS)
 			ret = -EOPNOTSUPP;
 	}
 	if (!ret) {
@@ -209,7 +210,7 @@ static int pipa_pd_contract_check(int *contract_uv)
 	}
 	if (!ret) {
 		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX, &val);
-		if (!ret && (val.intval < 1500000 || val.intval > 3250000))
+		if (!ret && (val.intval < 1500000 || val.intval > 5000000))
 			ret = -EOPNOTSUPP;
 	}
 	power_supply_put(psy);
