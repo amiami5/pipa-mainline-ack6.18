@@ -1479,6 +1479,15 @@ int kgsl_drawobj_cmd_add_cmdlist(struct kgsl_device *device,
 	if (ret <= 0)
 		return ret;
 
+	/*
+	 * Older userspace passes a larger size than the kernel struct (the
+	 * total size of its command list). The 4.19 driver only ever copied
+	 * min(size, sizeof(obj)) bytes and never read the remainder, so clamp
+	 * here instead of letting copy_struct_from_user() read and validate
+	 * the tail beyond the structure.
+	 */
+	size = min(size, (unsigned int)sizeof(obj));
+
 	for (i = 0; i < count; i++) {
 		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
 			return -EFAULT;
