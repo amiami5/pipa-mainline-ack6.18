@@ -4724,7 +4724,7 @@ CONFIG_DRM_SCHED=y
 #
 CONFIG_DRM_SYSFB_HELPER=y
 # CONFIG_DRM_EFIDRM is not set
-CONFIG_DRM_SIMPLEDRM=y
+# CONFIG_DRM_SIMPLEDRM is not set
 # end of Drivers for system framebuffers
 
 #
