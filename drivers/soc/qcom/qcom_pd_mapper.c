@@ -510,6 +510,7 @@ static const struct qcom_pdm_domain_data *sm8150_domains[] = {
 static const struct qcom_pdm_domain_data *sm8250_domains[] = {
 	&adsp_audio_pd,
 	&adsp_root_pd,
+	&adsp_sensor_pd,
 	&cdsp_root_pd,
 	&slpi_root_pd,
 	&slpi_sensor_pd,
