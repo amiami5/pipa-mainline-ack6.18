@@ -20,6 +20,7 @@ static int vdec_op_s_ctrl(struct v4l2_ctrl *ctrl)
 		ctr->post_loop_deb_mode = ctrl->val;
 		break;
 	case V4L2_CID_MPEG_VIDEO_H264_PROFILE:
+	case V4L2_CID_MPEG_VIDEO_HEVC_PROFILE:
 	case V4L2_CID_MPEG_VIDEO_MPEG4_PROFILE:
 	case V4L2_CID_MPEG_VIDEO_VP8_PROFILE:
 	case V4L2_CID_MPEG_VIDEO_VP9_PROFILE:
@@ -57,6 +58,7 @@ static int vdec_op_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 
 	switch (ctrl->id) {
 	case V4L2_CID_MPEG_VIDEO_H264_PROFILE:
+	case V4L2_CID_MPEG_VIDEO_HEVC_PROFILE:
 	case V4L2_CID_MPEG_VIDEO_MPEG4_PROFILE:
 	case V4L2_CID_MPEG_VIDEO_VP8_PROFILE:
 	case V4L2_CID_MPEG_VIDEO_VP9_PROFILE:
@@ -93,12 +95,45 @@ static const struct v4l2_ctrl_ops vdec_ctrl_ops = {
 	.g_volatile_ctrl = vdec_op_g_volatile_ctrl,
 };
 
+static void vdec_init_hevc_profile(struct venus_inst *inst)
+{
+	const struct hfi_plat_caps *caps;
+	struct v4l2_ctrl *ctrl;
+	unsigned int i;
+	u64 profiles = 0;
+
+	/* Userspace enumerates profiles before selecting the output format. */
+	caps = venus_caps_by_codec(inst->core, HFI_VIDEO_CODEC_HEVC,
+				   VIDC_SESSION_TYPE_DEC);
+	if (!caps)
+		return;
+
+	for (i = 0; i < caps->num_pl; i++) {
+		switch (caps->pl[i].profile) {
+		case HFI_HEVC_PROFILE_MAIN:
+			profiles |= BIT_ULL(V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN);
+			break;
+		case HFI_HEVC_PROFILE_MAIN10:
+			profiles |= BIT_ULL(V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10);
+			break;
+		}
+	}
+	if (!profiles)
+		return;
+
+	ctrl = v4l2_ctrl_new_std_menu(&inst->ctrl_handler, &vdec_ctrl_ops,
+				      V4L2_CID_MPEG_VIDEO_HEVC_PROFILE,
+				      fls64(profiles) - 1, ~profiles, __ffs64(profiles));
+	if (ctrl)
+		ctrl->flags |= V4L2_CTRL_FLAG_VOLATILE;
+}
+
 int vdec_ctrl_init(struct venus_inst *inst)
 {
 	struct v4l2_ctrl *ctrl;
 	int ret;
 
-	ret = v4l2_ctrl_handler_init(&inst->ctrl_handler, 12);
+	ret = v4l2_ctrl_handler_init(&inst->ctrl_handler, 13);
 	if (ret)
 		return ret;
 
@@ -137,6 +172,8 @@ int vdec_ctrl_init(struct venus_inst *inst)
 				      0, V4L2_MPEG_VIDEO_H264_LEVEL_1_0);
 	if (ctrl)
 		ctrl->flags |= V4L2_CTRL_FLAG_VOLATILE;
+
+	vdec_init_hevc_profile(inst);
 
 	ctrl = v4l2_ctrl_new_std_menu(&inst->ctrl_handler, &vdec_ctrl_ops,
 				      V4L2_CID_MPEG_VIDEO_VP8_PROFILE,
