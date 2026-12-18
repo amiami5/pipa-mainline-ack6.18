@@ -2362,6 +2362,7 @@ static int fastrpc_compat_init(struct fastrpc_user *fl, unsigned int cmd,
 	struct fastrpc_init_create_static create_static;
 	struct fastrpc_init_create create;
 	void __user *argp = (void __user *)arg;
+	int err;
 
 	memset(&uinit, 0, sizeof(uinit));
 
@@ -2374,13 +2375,19 @@ static int fastrpc_compat_init(struct fastrpc_user *fl, unsigned int cmd,
 
 	switch (uinit.init.flags) {
 	case ADSPRPC_INIT_ATTACH:
-		if (!fl->is_secure_dev)
-			return -ECONNREFUSED;
-		return fastrpc_init_attach(fl, ROOT_PD);
+		if (!fl->is_secure_dev) {
+			err = -ECONNREFUSED;
+			break;
+		}
+		err = fastrpc_init_attach(fl, ROOT_PD);
+		break;
 	case ADSPRPC_INIT_ATTACH_SENSORS:
-		if (!fl->is_secure_dev)
-			return -ECONNREFUSED;
-		return fastrpc_init_attach(fl, SENSORS_PD);
+		if (!fl->is_secure_dev) {
+			err = -ECONNREFUSED;
+			break;
+		}
+		err = fastrpc_init_attach(fl, SENSORS_PD);
+		break;
 	case ADSPRPC_INIT_CREATE:
 		memset(&create, 0, sizeof(create));
 		create.filelen = uinit.init.filelen;
@@ -2394,19 +2401,32 @@ static int fastrpc_compat_init(struct fastrpc_user *fl, unsigned int cmd,
 		create.attrs = uinit.attrs;
 		create.siglen = uinit.siglen;
 		create.file = uinit.init.file;
-		return fastrpc_init_create_process_impl(fl, &create);
+		err = fastrpc_init_create_process_impl(fl, &create);
+		break;
 	case ADSPRPC_INIT_CREATE_STATIC:
-		if (!fl->is_secure_dev)
-			return -ECONNREFUSED;
+		if (!fl->is_secure_dev) {
+			err = -ECONNREFUSED;
+			break;
+		}
 		memset(&create_static, 0, sizeof(create_static));
 		create_static.namelen = uinit.init.filelen;
 		create_static.memlen = uinit.init.memlen;
 		create_static.name = uinit.init.file;
-		return fastrpc_init_create_static_process_impl(fl,
+		err = fastrpc_init_create_static_process_impl(fl,
 							      &create_static);
+		break;
 	default:
-		return -EINVAL;
+		err = -EINVAL;
+		break;
 	}
+
+	if (err)
+		dev_err_ratelimited(fl->sctx->dev,
+				    "compat init failed: domain=%d flags=%u filelen=%u memlen=%u err=%d\n",
+				    fl->cctx->domain_id, uinit.init.flags,
+				    uinit.init.filelen, uinit.init.memlen, err);
+
+	return err;
 }
 
 static int fastrpc_compat_invoke(struct fastrpc_user *fl, unsigned int cmd,
