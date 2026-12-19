@@ -217,6 +217,29 @@ static int pipa_pd_contract_check(int *contract_uv)
 	return ret;
 }
 
+/* Return advertised Type-C Rp current (uA) when TCPM reports non-PD USB_C
+ * at 1.5A or higher; matches 4.19 TYPEC_MEDIUM/HIGH handling.
+ */
+static int pipa_tcpm_typec_max_ua(void)
+{
+	struct power_supply *psy;
+	union power_supply_propval val;
+	int ret, ua = 0;
+
+	psy = power_supply_get_by_name("tcpm-source-psy-c440000.spmi:pmic@2:typec@1500");
+	if (!psy)
+		return 0;
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &val);
+	if (!ret && val.intval == 1)
+		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_USB_TYPE, &val);
+	if (!ret && val.intval == POWER_SUPPLY_USB_TYPE_C)
+		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX, &val);
+	if (!ret && val.intval >= 1500000)
+		ua = min(val.intval, 3000000);
+	power_supply_put(psy);
+	return ua;
+}
+
 /* Bounded input-current experiment. PD mode never runs APSD or QC writes. */
 static int pipa_icl_trial_check_mode(struct pipa_fg *fg, bool pd)
 {
@@ -226,16 +249,24 @@ static int pipa_icl_trial_check_mode(struct pipa_fg *fg, bool pd)
 	unsigned int value;
 	int ret, uv, main_temp, slave_temp, conn_temp, chg_temp, i;
 	int contract_uv = 5000000;
+	bool typec_fallback = false;
 
 	if (fg->tcpm_owned != pd)
 		return -EBUSY;
 	if (pd) {
 		ret = pipa_pd_contract_check(&contract_uv);
 		if (ret) {
-			/* Fallback for non-PD 5V DCP wall chargers when TCPM owns port */
+			/* Fallback for non-PD 5V DCP wall chargers or Type-C
+			 * 1.5A/3A Rp advertisements when TCPM owns port.
+			 */
 			unsigned int apsd_type = 0;
-			if (!regmap_read(fg->regmap, 0x1308, &apsd_type) &&
-			    (apsd_type & GENMASK(6, 0)) == BIT(3)) {
+
+			if (pipa_tcpm_typec_max_ua() >= 1500000) {
+				contract_uv = 5000000;
+				pd = false;
+				typec_fallback = true;
+			} else if (!regmap_read(fg->regmap, 0x1308, &apsd_type) &&
+				   (apsd_type & GENMASK(6, 0)) == BIT(3)) {
 				contract_uv = 5000000;
 				pd = false;
 			} else {
@@ -268,7 +299,7 @@ static int pipa_icl_trial_check_mode(struct pipa_fg *fg, bool pd)
 	ret = regmap_read(fg->regmap, 0x1308, &value);
 	if (ret)
 		return ret;
-	if (!pd && (value & GENMASK(6, 0)) != BIT(3))
+	if (!pd && !typec_fallback && (value & GENMASK(6, 0)) != BIT(3))
 		return -EOPNOTSUPP;
 	ret = regmap_read(fg->regmap, 0x150b, &value);
 	if (ret)
@@ -1046,18 +1077,28 @@ static unsigned int pipa_policy_target(struct pipa_fg *fg)
 {
 	int contract_uv = 5000000;
 	bool is_pd = fg->tcpm_owned && !pipa_pd_contract_check(&contract_uv);
+	unsigned int target;
 
 	if (fg->ramp_count < 5)
 		return 15;
 	if (!fg->tcpm_owned && fg->dcp_limit_ma != 1500)
 		return 20;
 	if (fg->ramp_count < 10)
-		return is_pd ? 30 : 25;
-	if (fg->ramp_count < 15)
-		return is_pd ? 45 : 30;
-	if (fg->ramp_count < 20)
-		return is_pd ? 55 : 36;
-	return is_pd ? 60 : 36;
+		target = is_pd ? 30 : 25;
+	else if (fg->ramp_count < 15)
+		target = is_pd ? 45 : 30;
+	else if (fg->ramp_count < 20)
+		target = is_pd ? 55 : 36;
+	else
+		target = is_pd ? 60 : 36;
+
+	if (fg->tcpm_owned && !is_pd) {
+		int typec_ua = pipa_tcpm_typec_max_ua();
+
+		if (typec_ua >= 1500000)
+			target = min(target, (unsigned int)(typec_ua / 50000));
+	}
+	return target;
 }
 
 static void pipa_policy_work(struct work_struct *work)
@@ -1397,7 +1438,10 @@ static ssize_t real_type_show(struct device *dev, struct device_attribute *attr,
 		ret = pipa_tcpm_report(POWER_SUPPLY_PROP_USB_TYPE, &type);
 		if (ret)
 			return ret;
-		if (type.intval == POWER_SUPPLY_USB_TYPE_PD)
+		if (type.intval == POWER_SUPPLY_USB_TYPE_PD ||
+		    type.intval == POWER_SUPPLY_USB_TYPE_PD_PPS ||
+		    type.intval == POWER_SUPPLY_USB_TYPE_PD_SPR_AVS ||
+		    type.intval == POWER_SUPPLY_USB_TYPE_PD_PPS_SPR_AVS)
 			name = "USB_PD";
 		else if (type.intval == POWER_SUPPLY_USB_TYPE_C)
 			name = "USB_C";
@@ -1573,7 +1617,10 @@ static const struct power_supply_desc pipa_usb_desc = {
 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_C) |
-		     BIT(POWER_SUPPLY_USB_TYPE_PD),
+		     BIT(POWER_SUPPLY_USB_TYPE_PD) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_SPR_AVS) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS_SPR_AVS),
 	.properties = pipa_usb_properties,
 	.num_properties = ARRAY_SIZE(pipa_usb_properties),
 	.get_property = pipa_usb_get_property,
@@ -2267,13 +2314,19 @@ static irqreturn_t pipa_usb_plugin_irq(int irq, void *data)
 	ret = regmap_read(fg->regmap, 0x1310, &present);
 	mutex_unlock(&fg->apsd_lock);
 
-	if (!ret)
+	if (!ret) {
 		dev_info(fg->psy->dev.parent, "USB plugin IRQ present=%d status=%#x\n",
 			 !!(present & BIT(4)), present);
+		/* Keep the device awake long enough for resume + ramp-up when
+		 * charging starts while suspended.
+		 */
+		if (present & BIT(4))
+			pm_wakeup_event(fg->dev, 30000);
+	}
 	power_supply_changed(fg->psy);
 	power_supply_changed(fg->usb);
 	if (!READ_ONCE(fg->policy_stopped))
-		mod_delayed_work(system_wq, &fg->policy_work, msecs_to_jiffies(2000));
+		mod_delayed_work(system_wq, &fg->policy_work, msecs_to_jiffies(500));
 	return IRQ_HANDLED;
 }
 
@@ -2293,9 +2346,14 @@ static int pipa_fg_suspend(struct device *dev)
 static int pipa_fg_resume(struct device *dev)
 {
 	struct pipa_fg *fg = dev_get_drvdata(dev);
+	unsigned int present = 0;
 
 	WRITE_ONCE(fg->policy_stopped, false);
-	mod_delayed_work(system_wq, &fg->policy_work, msecs_to_jiffies(2000));
+	if (!regmap_read(fg->regmap, 0x1310, &present) &&
+	    (present & BIT(4)) && !READ_ONCE(fg->policy_active) &&
+	    !READ_ONCE(fg->policy_blocked))
+		pm_wakeup_event(fg->dev, 15000);
+	mod_delayed_work(system_wq, &fg->policy_work, msecs_to_jiffies(500));
 	return 0;
 }
 static DEFINE_SIMPLE_DEV_PM_OPS(pipa_fg_pm_ops, pipa_fg_suspend, pipa_fg_resume);
