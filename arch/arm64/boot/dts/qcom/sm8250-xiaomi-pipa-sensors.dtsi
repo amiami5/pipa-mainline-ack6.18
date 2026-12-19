@@ -138,9 +138,9 @@
 
 /* Mainline i2c-qcom-cci + CAMSS sensor wiring (Stage 2) */
 &cci0_i2c0 {
-	camera_wide: camera@36 {
+	camera_wide: camera@10 {
 		compatible = "ovti,ov13b10";
-		reg = <0x36>;
+		reg = <0x10>;
 
 		clocks = <&camcc CAM_CC_MCLK0_CLK>;
 		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
