@@ -768,8 +768,10 @@ static int ov13b10_read_reg(struct ov13b10 *ov13b,
 	msgs[1].buf = &data_be_p[4 - len];
 
 	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
-	if (ret != ARRAY_SIZE(msgs))
-		return -EIO;
+	if (ret != ARRAY_SIZE(msgs)) {
+		dev_err(ov13b->dev, "i2c read reg 0x%04x failed: %d\n", reg, ret);
+		return ret < 0 ? ret : -EIO;
+	}
 
 	*val = be32_to_cpu(data_be);
 
@@ -1185,6 +1187,7 @@ static int ov13b10_identify_module(struct ov13b10 *ov13b)
 		return -EIO;
 	}
 
+	dev_info(ov13b->dev, "chip id 0x%06x detected\n", val);
 	ov13b->identified = true;
 
 	return 0;
@@ -1245,6 +1248,8 @@ static int ov13b10_power_on(struct device *dev)
 		}
 	}
 
+	/* Wait for power rails and clock to settle before releasing reset */
+	usleep_range(5000, 5500);
 	gpiod_set_value_cansleep(ov13b10->reset, 0);
 	/* 5ms to wait ready after XSHUTDN assert */
 	usleep_range(5000, 5500);
