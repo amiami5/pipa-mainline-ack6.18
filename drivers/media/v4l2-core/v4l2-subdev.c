@@ -472,12 +472,8 @@ static int call_s_stream(struct v4l2_subdev *sd, int enable)
 	 * already started or stopped subdev. Catch offenders but don't return
 	 * an error yet to avoid regressions.
 	 */
-	if (sd->s_stream_enabled == !!enable) {
-		dev_warn(sd->dev, "s_stream(%d) called when s_stream_enabled=%d on %s\n",
-			 enable, sd->s_stream_enabled, sd->name);
-		WARN_ON(1);
+	if (WARN_ON(sd->s_stream_enabled == !!enable))
 		return 0;
-	}
 
 	ret = sd->ops->video->s_stream(sd, enable);
 

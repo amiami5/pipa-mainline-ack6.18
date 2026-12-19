@@ -939,11 +939,6 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 	for (i = 0; i < c->num_data; i++)
 		val |= BIT(c->data[i].pos * 2);
 
-	dev_info(csiphy->camss->dev,
-		 "csiphy%u enable: lanes=%u link_freq=%lld timer=%u settle=%u ctrl5=0x%02x mask=0x%02x\n",
-		 csiphy->id, c->num_data, link_freq, csiphy->timer_clk_rate,
-		 settle_cnt, val, lane_mask);
-
 	writel_relaxed(val, csiphy->base +
 		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 5));
 

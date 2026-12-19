@@ -1357,6 +1357,9 @@ static int hi846_set_ctrl(struct v4l2_ctrl *ctrl)
 	if (!ret || ret == -EAGAIN)
 		return 0;
 
+	/* pm_runtime_get_if_in_use() returns 1 when active */
+	ret = 0;
+
 	switch (ctrl->id) {
 	case V4L2_CID_ANALOGUE_GAIN:
 		ret = hi846_write_reg(hi846, HI846_REG_ANALOG_GAIN, ctrl->val);
@@ -1560,10 +1563,8 @@ static int hi846_start_streaming(struct hi846 *hi846)
 	hi846_set_video_mode(hi846, hi846->cur_mode->fps);
 
 	ret = __v4l2_ctrl_handler_setup(hi846->sd.ctrl_handler);
-	if (ret) {
-		dev_err(&client->dev, "ctrl_handler_setup failed: %d\n", ret);
+	if (ret)
 		return ret;
-	}
 
 	/*
 	 * Reading 0x0034 is purely done for debugging reasons: It is not
@@ -1574,10 +1575,8 @@ static int hi846_start_streaming(struct hi846 *hi846)
 	 * nothing more.
 	 */
 	ret = hi846_read_reg(hi846, 0x0034, &val);
-	if (ret) {
-		dev_err(&client->dev, "read 0x0034 failed: %d\n", ret);
+	if (ret)
 		return ret;
-	}
 	if (!(val & BIT(2)))
 		dev_info(&client->dev, "visible pixel width and height is 0\n");
 
@@ -1586,16 +1585,6 @@ static int hi846_start_streaming(struct hi846 *hi846)
 	if (ret) {
 		dev_err(&client->dev, "failed to start stream");
 		return ret;
-	}
-
-	{
-		u8 ms = 0;
-
-		hi846_read_reg(hi846, HI846_REG_MODE_SELECT, &ms);
-		dev_info(&client->dev,
-			 "stream on: %ux%u lanes=%u reg0034=0x%02x mode_sel=0x%02x\n",
-			 hi846->cur_mode->width, hi846->cur_mode->height,
-			 hi846->nr_lanes, val, ms);
 	}
 
 	hi846->streaming = 1;
@@ -1625,13 +1614,10 @@ static int hi846_set_stream(struct v4l2_subdev *sd, int enable)
 
 	if (enable) {
 		ret = pm_runtime_resume_and_get(&client->dev);
-		if (ret) {
-			dev_err(&client->dev, "pm_runtime_resume_and_get failed: %d\n", ret);
+		if (ret)
 			goto out;
-		}
 
 		ret = hi846_start_streaming(hi846);
-		dev_info(&client->dev, "hi846_set_stream(1) start ret=%d\n", ret);
 	}
 
 	if (!enable || ret) {
