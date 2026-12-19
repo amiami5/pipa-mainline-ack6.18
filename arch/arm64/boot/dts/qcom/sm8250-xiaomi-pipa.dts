@@ -20,7 +20,8 @@
 #include "sm8250-xiaomi-pipa-camera.dtsi"
 #include "sm8250-xiaomi-pipa-isp.dtsi"
 #include "sm8250-xiaomi-pipa-icp.dtsi"
-#include "sm8250-xiaomi-pipa-cci.dtsi"
+/* Disabled for mainline i2c-qcom-cci (uses qcom,sm8250-cci from sm8250.dtsi) */
+/* #include "sm8250-xiaomi-pipa-cci.dtsi" */
 
 /* Downstream Spectra control-plane devices; CAMSS remains disabled. */
 &soc {
