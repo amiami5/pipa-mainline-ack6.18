@@ -174,7 +174,7 @@
 
 		clocks = <&camcc CAM_CC_MCLK3_CLK>;
 		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
-		assigned-clock-rates = <19200000>;
+		assigned-clock-rates = <24000000>;
 
 		pinctrl-names = "default";
 		pinctrl-0 = <&cam_sensor_mclk3_active>;
