@@ -25,6 +25,7 @@
 #include <linux/swiotlb.h>
 #include <linux/vmalloc.h>
 
+#include "pipa_smart_refill.h"
 #include "recycle_helper.h"
 
 struct system_heap_buffer {
@@ -56,9 +57,6 @@ struct dma_heap_attachment {
 };
 
 #define LOW_ORDER_GFP (GFP_HIGHUSER | __GFP_ZERO)
-#define HIGH_ORDER_GFP  (((GFP_HIGHUSER | __GFP_ZERO | __GFP_NOWARN \
-				| __GFP_NORETRY) & ~__GFP_RECLAIM) \
-				| __GFP_COMP)
 static gfp_t order_flags[] = {HIGH_ORDER_GFP, HIGH_ORDER_GFP, LOW_ORDER_GFP};
 /*
  * The selection of the orders used for allocation (1MB, 64K, 4K) is designed
@@ -69,8 +67,6 @@ static gfp_t order_flags[] = {HIGH_ORDER_GFP, HIGH_ORDER_GFP, LOW_ORDER_GFP};
  * Note: When the order is 0, the minimum allocation is PAGE_SIZE. The possible
  * page sizes for ARM devices could be 4K, 16K and 64K.
  */
-#define ORDER_1M (20 - PAGE_SHIFT)
-#define ORDER_64K (16 - PAGE_SHIFT)
 #define ORDER_FOR_PAGE_SIZE (0)
 static const unsigned int orders[] = {ORDER_1M, ORDER_64K, ORDER_FOR_PAGE_SIZE};
 
@@ -396,7 +392,9 @@ static struct page *alloc_largest_available(unsigned long size,
 		if (max_order < orders[i])
 			continue;
 
-		page = alloc_pages(order_flags[i], orders[i]);
+		page = orders[i] ? pipa_refill_get(orders[i]) : NULL;
+		if (!page)
+			page = alloc_pages(order_flags[i], orders[i]);
 		if (!page)
 			continue;
 		return page;

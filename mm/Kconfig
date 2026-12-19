@@ -1451,4 +1451,13 @@ config FIND_NORMAL_PAGE
 
 source "mm/damon/Kconfig"
 
+config PIPA_KSHRINK_SLABD
+	bool "Pipa asynchronous foreground slab reclaim"
+	depends on ARM64 && ARCH_QCOM && ANDROID_VENDOR_HOOKS && MEMCG
+	help
+	  Offload one foreground slab scan at a time on Xiaomi Pad 6.
+	  Urgent reclaim and concurrent requests retain synchronous scanning.
+	  Only ordinary first-pass scans from tasks with oom_score_adj zero
+	  are eligible. Boot with kshrink_slabd.enabled=0 to disable it.
+
 endmenu
