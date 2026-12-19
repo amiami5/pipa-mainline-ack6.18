@@ -2280,18 +2280,14 @@ static irqreturn_t pipa_usb_plugin_irq(int irq, void *data)
 static int pipa_fg_suspend(struct device *dev)
 {
 	struct pipa_fg *fg = dev_get_drvdata(dev);
-	int ret;
 
+	/* Keep an active PD/DCP input current limit across s2idle suspend so
+	 * charging does not fall back to 500mA when the screen/lid is closed.
+	 * Physical unplug is still handled by pipa_usb_plugin_irq().
+	 */
 	WRITE_ONCE(fg->policy_stopped, true);
 	cancel_delayed_work_sync(&fg->policy_work);
-	mutex_lock(&fg->apsd_lock);
-	ret = pipa_policy_restore(fg);
-	mutex_unlock(&fg->apsd_lock);
-	if (ret) {
-		WRITE_ONCE(fg->policy_stopped, false);
-		schedule_delayed_work(&fg->policy_work, msecs_to_jiffies(1000));
-	}
-	return ret;
+	return 0;
 }
 
 static int pipa_fg_resume(struct device *dev)
