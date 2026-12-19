@@ -709,6 +709,8 @@ struct ov13b10 {
 
 	struct clk *img_clk;
 	struct regulator *avdd;
+	struct regulator *dovdd;
+	struct regulator *dvdd;
 	struct gpio_desc *reset;
 
 	/* V4L2 Controls */
@@ -1197,6 +1199,10 @@ static int ov13b10_power_off(struct device *dev)
 
 	if (ov13b10->avdd)
 		regulator_disable(ov13b10->avdd);
+	if (ov13b10->dvdd)
+		regulator_disable(ov13b10->dvdd);
+	if (ov13b10->dovdd)
+		regulator_disable(ov13b10->dovdd);
 
 	clk_disable_unprepare(ov13b10->img_clk);
 
@@ -1215,12 +1221,27 @@ static int ov13b10_power_on(struct device *dev)
 		return ret;
 	}
 
+	if (ov13b10->dovdd) {
+		ret = regulator_enable(ov13b10->dovdd);
+		if (ret < 0) {
+			dev_err(dev, "failed to enable dovdd: %d", ret);
+			goto err_clk;
+		}
+	}
+
+	if (ov13b10->dvdd) {
+		ret = regulator_enable(ov13b10->dvdd);
+		if (ret < 0) {
+			dev_err(dev, "failed to enable dvdd: %d", ret);
+			goto err_dovdd;
+		}
+	}
+
 	if (ov13b10->avdd) {
 		ret = regulator_enable(ov13b10->avdd);
 		if (ret < 0) {
 			dev_err(dev, "failed to enable avdd: %d", ret);
-			clk_disable_unprepare(ov13b10->img_clk);
-			return ret;
+			goto err_dvdd;
 		}
 	}
 
@@ -1229,6 +1250,16 @@ static int ov13b10_power_on(struct device *dev)
 	usleep_range(5000, 5500);
 
 	return 0;
+
+err_dvdd:
+	if (ov13b10->dvdd)
+		regulator_disable(ov13b10->dvdd);
+err_dovdd:
+	if (ov13b10->dovdd)
+		regulator_disable(ov13b10->dovdd);
+err_clk:
+	clk_disable_unprepare(ov13b10->img_clk);
+	return ret;
 }
 
 static int ov13b10_start_streaming(struct ov13b10 *ov13b)
@@ -1498,6 +1529,24 @@ static int ov13b10_get_pm_resources(struct ov13b10 *ov13b)
 		if (ret != -ENODEV)
 			return dev_err_probe(ov13b->dev, ret,
 					     "failed to get avdd regulator\n");
+	}
+
+	ov13b->dovdd = devm_regulator_get_optional(ov13b->dev, "dovdd");
+	if (IS_ERR(ov13b->dovdd)) {
+		ret = PTR_ERR(ov13b->dovdd);
+		ov13b->dovdd = NULL;
+		if (ret != -ENODEV)
+			return dev_err_probe(ov13b->dev, ret,
+					     "failed to get dovdd regulator\n");
+	}
+
+	ov13b->dvdd = devm_regulator_get_optional(ov13b->dev, "dvdd");
+	if (IS_ERR(ov13b->dvdd)) {
+		ret = PTR_ERR(ov13b->dvdd);
+		ov13b->dvdd = NULL;
+		if (ret != -ENODEV)
+			return dev_err_probe(ov13b->dev, ret,
+					     "failed to get dvdd regulator\n");
 	}
 
 	return 0;

@@ -136,7 +136,90 @@
 
 };
 
-/* Downstream &cci0 / &cci1 overrides removed for mainline i2c-qcom-cci + CAMSS */
+/* Mainline i2c-qcom-cci + CAMSS sensor wiring (Stage 2) */
+&cci0_i2c0 {
+	camera_wide: camera@36 {
+		compatible = "ovti,ov13b10";
+		reg = <0x36>;
+
+		clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_sensor_mclk0_active>;
+
+		reset-gpios = <&tlmm 93 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&camera_wide_vana_ldo>;
+		dovdd-supply = <&vreg_l1c_1p8>;
+		dvdd-supply = <&vreg_l3c_camera>;
+
+		rotation = <90>;
+		orientation = <1>; /* rear */
+
+		port {
+			camera_wide_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <560000000>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
+};
+
+&cci1_i2c1 {
+	camera_front: camera@20 {
+		compatible = "hynix,hi846";
+		reg = <0x20>;
+
+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_sensor_mclk3_active>;
+
+		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>;
+		vddio-supply = <&vreg_l1c_1p8>;
+		vdda-supply = <&camera_front_vana_ldo>;
+		vddd-supply = <&vreg_l2c_camera>;
+
+		rotation = <270>;
+		orientation = <0>; /* front */
+
+		port {
+			camera_front_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <80000000 200000000>;
+				remote-endpoint = <&csiphy4_ep>;
+			};
+		};
+	};
+};
+
+&camss {
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@1 {
+			reg = <1>;
+			csiphy1_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&camera_wide_ep>;
+			};
+		};
+
+		port@4 {
+			reg = <4>;
+			csiphy4_ep: endpoint {
+				data-lanes = <0 1>;
+				remote-endpoint = <&camera_front_ep>;
+			};
+		};
+	};
+};
+
 &pipa_pm8150l_regulators {
 	vreg_l2c_camera: ldo2 {
 		regulator-name = "vreg_l2c_camera";
