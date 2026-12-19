@@ -1643,11 +1643,11 @@ static int hi846_power_on(struct hi846 *hi846)
 	if (hi846->shutdown_gpio)
 		gpiod_set_value_cansleep(hi846->shutdown_gpio, 0);
 
-	/* 30us = 2400 cycles at 80Mhz */
-	usleep_range(30, 60);
+	/* Wait for power rails and clock to settle before releasing reset */
+	usleep_range(5000, 5500);
 	if (hi846->rst_gpio)
 		gpiod_set_value_cansleep(hi846->rst_gpio, 0);
-	usleep_range(30, 60);
+	usleep_range(5000, 5500);
 
 	return 0;
 
