@@ -1584,6 +1584,16 @@ static int hi846_start_streaming(struct hi846 *hi846)
 		return ret;
 	}
 
+	{
+		u8 ms = 0;
+
+		hi846_read_reg(hi846, HI846_REG_MODE_SELECT, &ms);
+		dev_info(&client->dev,
+			 "stream on: %ux%u lanes=%u reg0034=0x%02x mode_sel=0x%02x\n",
+			 hi846->cur_mode->width, hi846->cur_mode->height,
+			 hi846->nr_lanes, val, ms);
+	}
+
 	hi846->streaming = 1;
 
 	dev_dbg(&client->dev, "%s: started streaming successfully\n", __func__);
