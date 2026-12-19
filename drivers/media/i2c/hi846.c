@@ -1560,8 +1560,10 @@ static int hi846_start_streaming(struct hi846 *hi846)
 	hi846_set_video_mode(hi846, hi846->cur_mode->fps);
 
 	ret = __v4l2_ctrl_handler_setup(hi846->sd.ctrl_handler);
-	if (ret)
+	if (ret) {
+		dev_err(&client->dev, "ctrl_handler_setup failed: %d\n", ret);
 		return ret;
+	}
 
 	/*
 	 * Reading 0x0034 is purely done for debugging reasons: It is not
@@ -1572,8 +1574,10 @@ static int hi846_start_streaming(struct hi846 *hi846)
 	 * nothing more.
 	 */
 	ret = hi846_read_reg(hi846, 0x0034, &val);
-	if (ret)
+	if (ret) {
+		dev_err(&client->dev, "read 0x0034 failed: %d\n", ret);
 		return ret;
+	}
 	if (!(val & BIT(2)))
 		dev_info(&client->dev, "visible pixel width and height is 0\n");
 
@@ -1621,10 +1625,13 @@ static int hi846_set_stream(struct v4l2_subdev *sd, int enable)
 
 	if (enable) {
 		ret = pm_runtime_resume_and_get(&client->dev);
-		if (ret)
+		if (ret) {
+			dev_err(&client->dev, "pm_runtime_resume_and_get failed: %d\n", ret);
 			goto out;
+		}
 
 		ret = hi846_start_streaming(hi846);
+		dev_info(&client->dev, "hi846_set_stream(1) start ret=%d\n", ret);
 	}
 
 	if (!enable || ret) {
