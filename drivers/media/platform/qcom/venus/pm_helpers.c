@@ -8,6 +8,7 @@
 #include <linux/interconnect.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_opp.h>
 #include <linux/pm_runtime.h>
@@ -639,8 +640,10 @@ static int decide_core(struct venus_inst *inst)
 {
 	const u32 ptype = HFI_PROPERTY_CONFIG_VIDEOCORES_USAGE;
 	struct venus_core *core = inst->core;
-	u32 min_coreid, min_load, cur_inst_load;
-	u32 min_lp_coreid, min_lp_load, cur_inst_lp_load;
+	u32 min_coreid, min_load;
+	u32 min_lp_coreid, min_lp_load;
+	u64 cur_inst_load, cur_inst_lp_load;
+	unsigned int vpp_pipes = max_t(unsigned int, core->res->num_vpp_pipes, 1);
 	struct hfi_videocores_usage_type cu;
 	unsigned long max_freq = ULONG_MAX;
 	struct device *dev = core->dev;
@@ -658,17 +661,20 @@ static int decide_core(struct venus_inst *inst)
 	if (inst->clk_data.core_id != VIDC_CORE_ID_DEFAULT)
 		return 0;
 
-	cur_inst_load = load_per_instance(inst);
-	cur_inst_load *= inst->clk_data.vpp_freq;
-	/*TODO : divide this inst->load by work_route */
+	cur_inst_load = (u64)load_per_instance(inst) * inst->clk_data.vpp_freq;
+	if (inst->session_type == VIDC_SESSION_TYPE_DEC && vpp_pipes > 1)
+		cur_inst_load = div_u64(cur_inst_load, vpp_pipes);
 
-	cur_inst_lp_load = load_per_instance(inst);
-	cur_inst_lp_load *= inst->clk_data.low_power_freq;
-	/*TODO : divide this inst->load by work_route */
+	cur_inst_lp_load = (u64)load_per_instance(inst) * inst->clk_data.low_power_freq;
+	if (inst->session_type == VIDC_SESSION_TYPE_DEC && vpp_pipes > 1)
+		cur_inst_lp_load = div_u64(cur_inst_lp_load, vpp_pipes);
 
 	opp = dev_pm_opp_find_freq_floor(dev, &max_freq);
-	if (!IS_ERR(opp))
+	if (!IS_ERR(opp)) {
 		dev_pm_opp_put(opp);
+	} else if (core->res->freq_tbl && core->res->freq_tbl_size) {
+		max_freq = core->res->freq_tbl[0].freq;
+	}
 
 	min_loaded_core(inst, &min_coreid, &min_load, false);
 	min_loaded_core(inst, &min_lp_coreid, &min_lp_load, true);
@@ -687,7 +693,11 @@ static int decide_core(struct venus_inst *inst)
 		cu.video_core_enable_mask = min_lp_coreid;
 		move_core_to_power_save_mode(core, min_lp_coreid);
 	} else {
-		dev_warn(core->dev, "HW can't support this load");
+		dev_warn(core->dev,
+			 "HW can't support this load: cur=%llu min=%u lp=%llu min_lp=%u max_freq=%lu (%ux%u@%llu vpp=%lu pipes=%u)\n",
+			 cur_inst_load, min_load, cur_inst_lp_load, min_lp_load,
+			 max_freq, inst->width, inst->height, inst->fps,
+			 inst->clk_data.vpp_freq, vpp_pipes);
 		return -EINVAL;
 	}
 
