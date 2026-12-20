@@ -529,7 +529,7 @@ int sock_queue_rcv_skb_reason(struct sock *sk, struct sk_buff *skb,
 	enum skb_drop_reason drop_reason;
 	int err;
 
-	err = sk_filter_trim_cap(sk, skb, 1, &drop_reason);
+	err = sk_filter_reason(sk, skb, &drop_reason);
 	if (err)
 		goto out;
 
