@@ -261,6 +261,10 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 		buf->va = dma_alloc_attrs(dev, buf->size, &buf->da, GFP_KERNEL,
 					  buf->attrs);
 		if (!buf->va) {
+			dev_warn(dev, "intbufs_set_buffer: dma_alloc failed (type=%#x size=%u cnt=%u %ux%u fmt=%4.4s)\n",
+				 bufreq.type, bufreq.size, bufreq.count_actual,
+				 inst->width, inst->height,
+				 inst->fmt_out ? (const char *)&inst->fmt_out->pixfmt : "none");
 			ret = -ENOMEM;
 			goto fail;
 		}
@@ -1648,25 +1652,38 @@ EXPORT_SYMBOL_GPL(venus_helper_process_initial_out_bufs);
 
 int venus_helper_vb2_start_streaming(struct venus_inst *inst)
 {
+	struct device *dev = inst->core->dev;
 	int ret;
 
 	ret = venus_helper_intbufs_alloc(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(dev, "vb2_start_streaming: intbufs_alloc failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = session_register_bufs(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(dev, "vb2_start_streaming: session_register_bufs failed: %d\n", ret);
 		goto err_bufs_free;
+	}
 
 	venus_pm_load_scale(inst);
 
 	ret = hfi_session_load_res(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(dev, "vb2_start_streaming: hfi_session_load_res failed: %d (inst_err=%#x sys_err=%lu state=%u %ux%u fmt=%4.4s)\n",
+			 ret, inst->error, inst->core->sys_error, inst->state,
+			 inst->width, inst->height,
+			 inst->fmt_out ? (const char *)&inst->fmt_out->pixfmt : "none");
 		goto err_unreg_bufs;
+	}
 
 	ret = hfi_session_start(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(dev, "vb2_start_streaming: hfi_session_start failed: %d (inst_err=%#x sys_err=%lu state=%u)\n",
+			 ret, inst->error, inst->core->sys_error, inst->state);
 		goto err_unload_res;
+	}
 
 	return 0;
 
