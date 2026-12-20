@@ -3,6 +3,7 @@
  * Copyright (c) 2012-2016, The Linux Foundation. All rights reserved.
  * Copyright (C) 2017 Linaro Ltd.
  */
+#include <linux/dma-buf.h>
 #include <linux/idr.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
@@ -1495,6 +1496,13 @@ int venus_helper_vb2_buf_prepare(struct vb2_buffer *vb)
 	if (vb->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE &&
 	    vb2_plane_size(vb, 0) < inst->input_buf_size)
 		return -EINVAL;
+
+	if (vb->memory == VB2_MEMORY_DMABUF && vb->planes[0].dbuf) {
+		enum dma_data_direction dir =
+			V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) ?
+			DMA_TO_DEVICE : DMA_FROM_DEVICE;
+		dma_buf_end_cpu_access(vb->planes[0].dbuf, dir);
+	}
 
 	return 0;
 }
