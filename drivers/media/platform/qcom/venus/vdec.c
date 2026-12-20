@@ -1146,33 +1146,48 @@ static int vdec_start_output(struct venus_inst *inst)
 	inst->next_buf_last = false;
 
 	ret = vdec_set_properties(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(inst->core->dev, "vdec_start_output: set_properties failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = vdec_set_work_route(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(inst->core->dev, "vdec_start_output: set_work_route failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = vdec_output_conf(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(inst->core->dev, "vdec_start_output: output_conf failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = vdec_verify_conf(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(inst->core->dev, "vdec_start_output: verify_conf failed: %d (in=%u out=%u)\n",
+			 ret, inst->num_input_bufs, inst->num_output_bufs);
 		return ret;
+	}
 
 	ret = venus_helper_set_num_bufs(inst, inst->num_input_bufs,
 					VB2_MAX_FRAME, VB2_MAX_FRAME);
-	if (ret)
+	if (ret) {
+		dev_warn(inst->core->dev, "vdec_start_output: set_num_bufs failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = venus_helper_vb2_start_streaming(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(inst->core->dev, "vdec_start_output: vb2_start_streaming failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = venus_helper_process_initial_out_bufs(inst);
-	if (ret)
+	if (ret) {
+		dev_warn(inst->core->dev, "vdec_start_output: process_initial_out_bufs failed: %d\n", ret);
 		return ret;
+	}
 
 	inst->codec_state = VENUS_DEC_STATE_INIT;
 
