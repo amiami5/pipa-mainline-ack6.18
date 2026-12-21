@@ -485,6 +485,12 @@ static void dpu_encoder_phys_wb_prepare_for_kickoff(
 	drm_conn = &wb_enc->wb_conn->base;
 	state = drm_conn->state;
 
+	if (!state || !state->writeback_job) {
+		DPU_ERROR("invalid wb connector state or NULL writeback_job\n");
+		wb_enc->wb_job = NULL;
+		return;
+	}
+
 	if (wb_enc->wb_conn && wb_enc->wb_job)
 		drm_writeback_queue_job(wb_enc->wb_conn, state);
 
