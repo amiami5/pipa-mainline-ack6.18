@@ -6307,6 +6307,7 @@ static void ath11k_mac_wait_reconfigure(struct ath11k_base *ab)
 	ath11k_dbg(ab, ATH11K_DBG_MAC, "waiting reconfigure...\n");
 
 	wait_for_completion_timeout(&ab->reconfigure_complete,
+				    ab->pipa_pm ? ATH11K_RESET_TIMEOUT_HZ * 2 :
 				    ATH11K_RECONFIGURE_TIMEOUT_HZ);
 }
 
@@ -6322,6 +6323,9 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
 		return -EOPNOTSUPP;
 	}
 
+	if (smp_load_acquire(&ab->pipa_offline))
+		return -ENODEV;
+
 	ath11k_mac_drain_tx(ar);
 	mutex_lock(&ar->conf_mutex);
 
@@ -6332,6 +6336,12 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
 	case ATH11K_STATE_RESTARTING:
 		ar->state = ATH11K_STATE_RESTARTED;
 		ath11k_mac_wait_reconfigure(ab);
+		if (smp_load_acquire(&ab->pipa_offline) ||
+		    (ab->pipa_pm && ab->is_reset &&
+		     !completion_done(&ab->reconfigure_complete))) {
+			ret = -ENODEV;
+			goto err;
+		}
 		break;
 	case ATH11K_STATE_RESTARTED:
 	case ATH11K_STATE_WEDGED:
@@ -6442,6 +6452,12 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
 
 err:
 	ar->state = ATH11K_STATE_OFF;
+	if (ab->pipa_pm && ab->is_reset && completion_done(&ab->reconfigure_complete)) {
+		/* Failed mac start won't get reconfig_complete. */
+		ab->is_reset = false;
+		atomic_set(&ab->reset_count, 0);
+		complete(&ab->reset_complete);
+	}
 	mutex_unlock(&ar->conf_mutex);
 
 	return ret;

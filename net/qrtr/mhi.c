@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <net/sock.h>
+#include <soc/qcom/pipa-pcie.h>
 
 #include "qrtr.h"
 
@@ -15,6 +16,7 @@ struct qrtr_mhi_dev {
 	struct qrtr_endpoint ep;
 	struct mhi_device *mhi_dev;
 	struct device *dev;
+	bool fast_suspend;
 };
 
 /* From MHI to QRTR */
@@ -166,7 +168,17 @@ MODULE_DEVICE_TABLE(mhi, qcom_mhi_qrtr_id_table);
 static int __maybe_unused qcom_mhi_qrtr_pm_suspend_late(struct device *dev)
 {
 	struct mhi_device *mhi_dev = container_of(dev, struct mhi_device, dev);
+	struct qrtr_mhi_dev *qdev = dev_get_drvdata(dev);
 	enum mhi_state state;
+
+	/* The EP remains in M0/M2 during DRV handoff. The host cannot
+	 * service RESET_CHAN until ath11k resumes, so retain both rings.
+	 */
+	qdev->fast_suspend = pipa_mhi_fast_suspended(mhi_dev->mhi_cntrl);
+	if (qdev->fast_suspend) {
+		dev_info_once(dev, "pipa: retaining IPCR channels for DRV suspend\n");
+		return 0;
+	}
 
 	state = mhi_get_mhi_state(mhi_dev->mhi_cntrl);
 	/*
@@ -184,8 +196,15 @@ static int __maybe_unused qcom_mhi_qrtr_pm_suspend_late(struct device *dev)
 static int __maybe_unused qcom_mhi_qrtr_pm_resume_early(struct device *dev)
 {
 	struct mhi_device *mhi_dev = container_of(dev, struct mhi_device, dev);
+	struct qrtr_mhi_dev *qdev = dev_get_drvdata(dev);
 	enum mhi_state state;
 	int rc;
+
+	/* Match suspend even on late abort or a change in EP state. */
+	if (qdev->fast_suspend) {
+		qdev->fast_suspend = false;
+		return 0;
+	}
 
 	state = mhi_get_mhi_state(mhi_dev->mhi_cntrl);
 	/*

@@ -36,6 +36,7 @@ obj-$(CONFIG_QCOM_APR) += apr.o
 obj-$(CONFIG_QCOM_LLCC) += llcc-qcom.o
 obj-$(CONFIG_QCOM_KRYO_L2_ACCESSORS) +=	kryo-l2-accessors.o
 obj-$(CONFIG_QCOM_ICC_BWMON)	+= icc-bwmon.o
+obj-$(CONFIG_PIPA_PCIE_DRV)	+= pipa-pcie.o
 obj-$(CONFIG_PIPA_RQ_STATS)	+= pipa-rq-stats.o
 obj-$(CONFIG_PIPA_SSR_COMPAT)	+= pipa-ssr-compat.o
 obj-$(CONFIG_PIPA_SMCINVOKE)	+= smcinvoke.o

@@ -297,6 +297,15 @@ config PIPA_SSR_COMPAT
 	  used by pipa's vendor peripheral manager using real remoteproc APIs.
 	  Probe is deferred until the remote processors have registered.
 
+config PIPA_PCIE_DRV
+	bool "Pipa PCIe Wi-Fi suspend handoff"
+	depends on PM_SLEEP && RPMSG=y && SM_GCC_8250=y && QCOM_RPMH=y
+	depends on ATH11K_PCI=y && PCIE_QCOM=y && QCOM_CLK_RPMH=y
+	depends on PHY_QCOM_QMP_PCIE=y && PCIEASPM
+	help
+	  Coordinate QCA6390 M3 suspend with the ADSP pcie_drv service.
+	  Allow XO shutdown only for the PCIe-only clock tree during s2idle.
+
 config PIPA_RQ_STATS
 	tristate "Pipa vendor IRQ-balancer timer compatibility"
 	depends on ARCH_QCOM && SMP
