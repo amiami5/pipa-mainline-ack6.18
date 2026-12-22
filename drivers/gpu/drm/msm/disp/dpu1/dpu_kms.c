@@ -148,12 +148,13 @@ static void dpu_kms_arm_refresh_commit(struct msm_kms *kms,
 		old = drm_atomic_get_old_crtc_state(state, crtc);
 		from = drm_mode_vrefresh(&old->adjusted_mode);
 		to = drm_mode_vrefresh(&crtc->state->adjusted_mode);
-		if (WARN_ON(msm_dsi_manager_refresh_timing(&crtc->state->adjusted_mode,
-			from == 90 || from == 144 || to == 90 || to == 144)))
-			return;
+		/* Bound the DSI arm as well as the DPU update to active scan. */
 		if (READ_ONCE(pipa_dfps_active_wait) &&
 		    dpu_encoder_pipa_wait_active(conn->best_encoder, &old->adjusted_mode))
 			DRM_ERROR("pipa-dfps: active wait failed before kickoff\n");
+		if (WARN_ON(msm_dsi_manager_refresh_timing(&crtc->state->adjusted_mode,
+			from == 90 || from == 144 || to == 90 || to == 144)))
+			return;
 		dpu_encoder_refresh_timing(conn->best_encoder, crtc->state, conn);
 		DRM_INFO("pipa-dfps: in-place %u Hz, arm immediately before kickoff\n",
 			 drm_mode_vrefresh(&crtc->state->adjusted_mode));

@@ -210,10 +210,10 @@ static int dsi_mgr_bridge_get_id(struct drm_bridge *bridge)
 }
 
 static unsigned int pipa_pending_scan_rate;
-static bool pipa_dfps_scan_hs;
+static bool pipa_dfps_scan_hs = true;
 static bool pipa_dfps_scan_before;
 static bool pipa_dfps_scan_batch = true;
-static bool pipa_dfps_timing_pair;
+static bool pipa_dfps_timing_pair = true;
 static bool pipa_dfps_scan_kickoff = true;
 module_param(pipa_dfps_scan_kickoff, bool, 0600);
 MODULE_PARM_DESC(pipa_dfps_scan_kickoff, "Send pending pipa scan commands before timing DB release");
@@ -303,8 +303,7 @@ void msm_dsi_manager_finish_refresh(void)
 
 	if (!IS_BONDED_DSI() || !master || !slave)
 		return;
-	msm_dsi_host_finish_refresh(master->host);
-	msm_dsi_host_finish_refresh(slave->host);
+	msm_dsi_host_finish_refresh(master->host, slave->host);
 	if (pipa_pending_scan_rate) {
 		dsi_mgr_pipa_scan_sync(pipa_pending_scan_rate);
 		pipa_pending_scan_rate = 0;
@@ -320,13 +319,16 @@ int msm_dsi_manager_refresh_timing(const struct drm_display_mode *mode,
 
 	if (!IS_BONDED_DSI() || !master || !slave)
 		return -EINVAL;
+	if (drm_mode_vrefresh(mode) == 120)
+		scan_sync = true;
 	if (scan_sync && READ_ONCE(pipa_dfps_scan_before)) {
 		ret = dsi_mgr_pipa_scan_sync(drm_mode_vrefresh(mode));
 		if (ret)
 			return ret;
 		scan_sync = false;
 	}
-	if (READ_ONCE(pipa_dfps_timing_pair)) {
+	/* VFP-only 60/120 changes must stage both hosts together. */
+	if (!scan_sync || READ_ONCE(pipa_dfps_timing_pair)) {
 		ret = msm_dsi_host_refresh_timing_pair(master->host, slave->host, mode);
 		if (!ret)
 			pipa_pending_scan_rate = scan_sync ? drm_mode_vrefresh(mode) : 0;

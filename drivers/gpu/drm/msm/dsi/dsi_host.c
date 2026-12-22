@@ -2711,16 +2711,28 @@ int msm_dsi_host_set_display_mode(struct mipi_dsi_host *host,
 	return 0;
 }
 
-void msm_dsi_host_finish_refresh(struct mipi_dsi_host *host)
+void msm_dsi_host_finish_refresh(struct mipi_dsi_host *host,
+		struct mipi_dsi_host *peer)
 {
-	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+	struct msm_dsi_host *h = to_msm_dsi_host(host);
+	struct msm_dsi_host *p = to_msm_dsi_host(peer);
+	unsigned long flags;
 
-	mutex_lock(&msm_host->cmd_mutex);
-	/* Match downstream post-kickoff timing DB release. */
+	/* Same lock order as paired timing arm and scan-command DMA. */
+	mutex_lock(&h->cmd_mutex);
+	mutex_lock(&p->cmd_mutex);
+	/* Preserve the settling delay once, never between bonded hosts. */
 	usleep_range(2000, 2010);
-	dsi_write(msm_host, 0x1e8 - msm_host->cfg_hnd->cfg->io_offset, 0);
+	local_irq_save(flags);
+	dsi_write(h, 0x1e8 - h->cfg_hnd->cfg->io_offset, 0);
+	dsi_write(p, 0x1e8 - p->cfg_hnd->cfg->io_offset, 0);
 	wmb();
-	mutex_unlock(&msm_host->cmd_mutex);
+	/* Drain posted writes on both controllers before unlocking. */
+	dsi_read(h, 0x1e8 - h->cfg_hnd->cfg->io_offset);
+	dsi_read(p, 0x1e8 - p->cfg_hnd->cfg->io_offset);
+	local_irq_restore(flags);
+	mutex_unlock(&p->cmd_mutex);
+	mutex_unlock(&h->cmd_mutex);
 }
 
 /* Keep both updates indivisible with respect to command DMA. */
