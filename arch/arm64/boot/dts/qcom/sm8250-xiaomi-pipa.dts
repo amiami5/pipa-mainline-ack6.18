@@ -817,6 +817,56 @@
 			bias-disable;
 		};
 	};
+
+	pipa_uart6_default: pipa-uart6-default-state {
+		cts-pins {
+			pins = "gpio16";
+			function = "qup6";
+			drive-strength = <2>;
+			bias-disable;
+		};
+		rts-pins {
+			pins = "gpio17";
+			function = "qup6";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+		tx-pins {
+			pins = "gpio18";
+			function = "qup6";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+		rx-pins {
+			pins = "gpio19";
+			function = "qup6";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	pipa_uart6_sleep: pipa-uart6-sleep-state {
+		cts-pins {
+			pins = "gpio16";
+			function = "gpio";
+			bias-pull-down;
+		};
+		rts-pins {
+			pins = "gpio17";
+			function = "gpio";
+			bias-pull-down;
+		};
+		tx-pins {
+			pins = "gpio18";
+			function = "gpio";
+			bias-pull-up;
+		};
+		rx-pins {
+			pins = "gpio19";
+			function = "gpio";
+			bias-pull-up;
+		};
+	};
 };
 
 &sound {
@@ -964,6 +1014,12 @@
 &uart6 {
 	status = "okay";
 	uart-has-rtscts;
+	/delete-property/interrupts;
+	interrupts-extended = <&intc GIC_SPI 607 IRQ_TYPE_LEVEL_HIGH>,
+			      <&tlmm 19 IRQ_TYPE_EDGE_FALLING>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&pipa_uart6_default>;
+	pinctrl-1 = <&pipa_uart6_sleep>;
 };
 
 &pcie0_phy {
