@@ -59,6 +59,7 @@
 
 extern unsigned int ath11k_frame_mode;
 extern bool ath11k_ftm_mode;
+extern bool ath11k_disable_ps;
 
 #define ATH11K_SCAN_TIMEOUT_HZ (20 * HZ)
 

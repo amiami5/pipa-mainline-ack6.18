@@ -39,6 +39,10 @@ bool ath11k_ftm_mode;
 module_param_named(ftm_mode, ath11k_ftm_mode, bool, 0444);
 MODULE_PARM_DESC(ftm_mode, "Boots up in factory test mode");
 
+bool ath11k_disable_ps = true;
+module_param_named(disable_ps, ath11k_disable_ps, bool, 0644);
+MODULE_PARM_DESC(disable_ps, "Force-disable STA power save mode (default: true)");
+
 static const struct ath11k_hw_params ath11k_hw_params[] = {
 	{
 		.hw_rev = ATH11K_HW_IPQ8074,

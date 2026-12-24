@@ -1246,7 +1246,7 @@ static int ath11k_mac_vif_setup_ps(struct ath11k_vif *arvif)
 	if (arvif->vif->type != NL80211_IFTYPE_STATION)
 		return 0;
 
-	enable_ps = arvif->ps;
+	enable_ps = arvif->ps && !ath11k_disable_ps;
 
 	if (enable_ps) {
 		psmode = WMI_STA_PS_MODE_ENABLED;
