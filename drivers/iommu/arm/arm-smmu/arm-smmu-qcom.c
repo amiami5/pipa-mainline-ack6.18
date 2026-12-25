@@ -479,13 +479,18 @@ static void *qcom_smmu_sec_pgtable_alloc(void *cookie, size_t size, gfp_t gfp)
 	void *pages;
 	int ret;
 
-	if (!gfpflags_allow_blocking(gfp)) {
+	if (in_atomic() || irqs_disabled()) {
 		pr_warn_ratelimited("arm-smmu-qcom: cannot hyp-assign secure pt in atomic context (vmid=%d)\n",
 				    smmu_domain->secure_vmid);
 		return NULL;
 	}
 
-	pages = alloc_pages_exact(alloc_size, gfp | __GFP_ZERO);
+	/*
+	 * iommu-dma passes GFP_ATOMIC to iommu_map_sg() even from sleepable
+	 * process context (e.g. dma_buf_map_attachment). Use GFP_KERNEL here
+	 * since hyp_assign_table() sleeps anyway.
+	 */
+	pages = alloc_pages_exact(alloc_size, GFP_KERNEL | __GFP_ZERO);
 	if (!pages)
 		return NULL;
 
