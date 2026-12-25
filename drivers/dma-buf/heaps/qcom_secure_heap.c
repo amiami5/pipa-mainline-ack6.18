@@ -53,7 +53,7 @@ struct qcom_secure_attachment {
 
 static struct platform_device *secure_heap_pdev;
 
-static const unsigned int alloc_orders[] = { 8, 4, 0 }; /* 1MB, 64KB, 4KB */
+static const unsigned int alloc_orders[] = { 9, 8, 6, 4, 2, 0 }; /* 2MB..4KB */
 
 static struct qcom_secure_heap qcom_secure_heaps[] = {
 	{
@@ -247,8 +247,8 @@ static const struct dma_buf_ops qcom_secure_heap_buf_ops = {
 static struct page *alloc_secure_chunk(unsigned long size,
 				       unsigned int max_order)
 {
-	gfp_t high_gfp = (GFP_HIGHUSER | __GFP_ZERO | __GFP_NOWARN |
-			  __GFP_NORETRY) & ~__GFP_RECLAIM;
+	gfp_t high_gfp = (GFP_HIGHUSER | __GFP_ZERO | __GFP_COMP |
+			  __GFP_NOWARN | __GFP_NORETRY) & ~__GFP_RECLAIM;
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(alloc_orders); i++) {
@@ -283,8 +283,8 @@ static int alloc_secure_sg_table(struct sg_table *table, unsigned long len)
 	 */
 	if (is_power_of_2(len) && get_order(len) <= MAX_PAGE_ORDER) {
 		unsigned int order = get_order(len);
-		gfp_t gfp = (GFP_HIGHUSER | __GFP_ZERO | __GFP_NOWARN |
-			     __GFP_NORETRY);
+		gfp_t gfp = (GFP_HIGHUSER | __GFP_ZERO | __GFP_COMP |
+			     __GFP_NOWARN | __GFP_NORETRY);
 
 		page = alloc_pages(gfp, order);
 		if (page) {
