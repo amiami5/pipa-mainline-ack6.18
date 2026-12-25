@@ -553,6 +553,13 @@ config CRYPTO_DEV_QCE
 	  hardware. To compile this driver as a module, choose M here. The
 	  module will be called qcrypto.
 
+config CRYPTO_DEV_QCE_SMMU_COMPAT
+	bool "Pipa /dev/qce SMMU buffer-mapping compatibility driver"
+	depends on ARCH_QCOM && DMABUF_HEAPS_QCOM_SECURE
+	help
+	  Expose /dev/qce with QCEDEV_IOCTL_MAP_BUF_REQ and
+	  QCEDEV_IOCTL_UNMAP_BUF_REQ for Widevine OEMCrypto (libcpion.so).
+
 config CRYPTO_DEV_QCE_SKCIPHER
 	bool
 	depends on CRYPTO_DEV_QCE

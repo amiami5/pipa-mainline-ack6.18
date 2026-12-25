@@ -7,3 +7,4 @@ qcrypto-objs := core.o \
 qcrypto-$(CONFIG_CRYPTO_DEV_QCE_SHA) += sha.o
 qcrypto-$(CONFIG_CRYPTO_DEV_QCE_SKCIPHER) += skcipher.o
 qcrypto-$(CONFIG_CRYPTO_DEV_QCE_AEAD) += aead.o
+obj-$(CONFIG_CRYPTO_DEV_QCE_SMMU_COMPAT) += qcedev_smmu_compat.o

@@ -1318,3 +1318,16 @@
 			<&epss_l3 MASTER_OSM_L3_APPS &epss_l3 SLAVE_OSM_L3>;
 };
 
+&soc {
+	qcedev_smmu: qcedev-smmu {
+		compatible = "qcom,pipa-qcedev-smmu";
+		iommus = <&apps_smmu 0x593 0>,
+			 <&apps_smmu 0x59c 0>,
+			 <&apps_smmu 0x59d 0>,
+			 <&apps_smmu 0x59e 0>;
+		qcom,iommu-vmid = <0x9>; /* VMID_CP_BITSTREAM */
+		qcom,crypto-ns-dev = <&crypto>;
+		status = "okay";
+	};
+};
+
