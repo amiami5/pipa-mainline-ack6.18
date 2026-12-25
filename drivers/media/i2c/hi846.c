@@ -1266,19 +1266,25 @@ static void hi846_write_reg_16(struct hi846 *hi846, u16 reg, u16 val, int *err)
 {
 	struct i2c_client *client = v4l2_get_subdevdata(&hi846->sd);
 	u8 buf[4];
-	int ret;
+	int ret = 0;
+	int attempt;
 
 	if (*err < 0)
 		return;
 
 	put_unaligned_be16(reg, buf);
 	put_unaligned_be16(val, buf + 2);
-	ret = i2c_master_send(client, buf, sizeof(buf));
-	if (ret != sizeof(buf)) {
-		dev_err(&client->dev, "i2c_master_send != %zu: %d\n",
-			sizeof(buf), ret);
-		*err = -EIO;
+	for (attempt = 0; attempt < 3; attempt++) {
+		ret = i2c_master_send(client, buf, sizeof(buf));
+		if (ret == sizeof(buf))
+			return;
+		if (attempt < 2)
+			usleep_range(5000, 6000);
 	}
+
+	dev_err(&client->dev, "i2c_master_send != %zu: %d\n",
+		sizeof(buf), ret);
+	*err = -EIO;
 }
 
 static int hi846_write_reg_list(struct hi846 *hi846,
@@ -1618,11 +1624,11 @@ static int hi846_set_stream(struct v4l2_subdev *sd, int enable)
 			goto out;
 
 		ret = hi846_start_streaming(hi846);
-	}
-
-	if (!enable || ret) {
+		if (ret)
+			pm_runtime_put_sync(&client->dev);
+	} else {
 		hi846_stop_streaming(hi846);
-		pm_runtime_put(&client->dev);
+		pm_runtime_put_sync(&client->dev);
 	}
 
 out:
@@ -1634,6 +1640,9 @@ out:
 static int hi846_power_on(struct hi846 *hi846)
 {
 	int ret;
+
+	if (hi846->rst_gpio)
+		gpiod_set_value_cansleep(hi846->rst_gpio, 1);
 
 	ret = regulator_bulk_enable(HI846_NUM_SUPPLIES, hi846->supplies);
 	if (ret < 0)
@@ -1647,10 +1656,10 @@ static int hi846_power_on(struct hi846 *hi846)
 		gpiod_set_value_cansleep(hi846->shutdown_gpio, 0);
 
 	/* Wait for power rails and clock to settle before releasing reset */
-	usleep_range(5000, 5500);
+	usleep_range(10000, 12000);
 	if (hi846->rst_gpio)
 		gpiod_set_value_cansleep(hi846->rst_gpio, 0);
-	usleep_range(5000, 5500);
+	usleep_range(10000, 12000);
 
 	return 0;
 
