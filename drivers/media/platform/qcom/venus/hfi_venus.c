@@ -996,9 +996,7 @@ static void venus_flush_debug_queue(struct venus_hfi_device *hdev)
 		if (pkt->hdr.pkt_type != HFI_MSG_SYS_COV) {
 			struct hfi_msg_sys_debug_pkt *pkt = packet;
 
-			if (pkt->msg_data[0] != '\0' && pkt->msg_data[0] != '\n' &&
-			    pkt->msg_data[0] != '\r')
-				dev_warn_ratelimited(dev, VDBGFW "%s", pkt->msg_data);
+			dev_dbg(dev, VDBGFW "%s", pkt->msg_data);
 		}
 	}
 }

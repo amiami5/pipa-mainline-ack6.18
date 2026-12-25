@@ -140,11 +140,6 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
 			msm_fb->sec_sgt[i] = sgt;
 			msm_fb->iova[i] = sg_dma_address(sgt->sgl);
 		}
-		dev_dbg(fb->dev->dev,
-			"dpu-sec: prepare fb=%u fmt=%p4cc %ux%u n=%d iova0=%#llx off=%u,%u\n",
-			fb->base.id, &fb->format->format,
-			fb->width, fb->height, n,
-			msm_fb->iova[0], fb->offsets[0], fb->offsets[1]);
 		return 0;
 
 err_sec_cleanup:

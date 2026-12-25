@@ -541,9 +541,6 @@ static void hfi_session_etb_done(struct venus_core *core,
 	struct hfi_msg_session_empty_buffer_done_pkt *pkt = packet;
 
 	inst->error = pkt->error_type;
-	if (inst->secure && pkt->error_type != HFI_ERR_NONE)
-		dev_warn_ratelimited(core->dev, "venus-sec: etb_done err=%#x tag=%u\n",
-				     pkt->error_type, pkt->input_tag);
 	inst->ops->buf_done(inst, HFI_BUFFER_INPUT, pkt->input_tag,
 			    pkt->filled_len, pkt->offset, 0, 0, 0);
 }

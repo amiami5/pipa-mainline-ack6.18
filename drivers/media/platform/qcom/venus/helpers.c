@@ -368,8 +368,6 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 					 bufreq.type, heap_name, bufreq.size, ret);
 				goto fail;
 			}
-			dev_dbg(dev, "venus-sec: intbuf type=%#x heap=%s size=%u da=%pad\n",
-				bufreq.type, heap_name, bufreq.size, &buf->da);
 		} else {
 			buf->va = dma_alloc_attrs(dev, buf->size, &buf->da,
 						  GFP_KERNEL, buf->attrs);
@@ -661,13 +659,6 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 		fdata.filled_len = 0;
 		fdata.offset = 0;
 	}
-
-	if (inst->secure)
-		dev_dbg(inst->core->dev,
-			"venus-sec: process_buf type=%#x da=%#x filled=%u alloc=%u off=%u flags=%#x tag=%u\n",
-			fdata.buffer_type, fdata.device_addr,
-			fdata.filled_len, fdata.alloc_len,
-			fdata.offset, fdata.flags, fdata.clnt_data);
 
 	return hfi_session_process_buf(inst, &fdata);
 }

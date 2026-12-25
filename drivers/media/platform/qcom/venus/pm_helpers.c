@@ -1093,15 +1093,9 @@ static int core_power_v4(struct venus_core *core, int on)
 						 min_freq);
 			}
 
-			for (i = 0; i < res->reg_tbl_size; i++) {
-				u32 old_val = readl(core->base + res->reg_tbl[i].reg);
-
+			for (i = 0; i < res->reg_tbl_size; i++)
 				writel(res->reg_tbl[i].value,
 				       core->base + res->reg_tbl[i].reg);
-				dev_dbg(dev, "venus-sec: reg %#x: %#x -> %#x\n",
-					res->reg_tbl[i].reg, old_val,
-					res->reg_tbl[i].value);
-			}
 		}
 	} else {
 		/* Drop the performance state vote */

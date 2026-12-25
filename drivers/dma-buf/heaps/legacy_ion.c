@@ -162,8 +162,8 @@ static long pipa_ion_alloc(void __user *argp)
 		return -ENODEV;
 	fd = dma_heap_bufferfd_alloc(heap, PAGE_ALIGN(data.len), O_RDWR | O_CLOEXEC, 0);
 	dma_heap_put(heap);
-	pr_info_ratelimited("pipa-ion: heap=%s len=%llu mask=%#x flags=%#x fd=%d\n",
-		name, data.len, data.heap_id_mask, data.flags, fd);
+	pr_debug("pipa-ion: heap=%s len=%llu mask=%#x flags=%#x fd=%d\n",
+		 name, data.len, data.heap_id_mask, data.flags, fd);
 	if (fd < 0)
 		return fd;
 	data.fd = fd;
