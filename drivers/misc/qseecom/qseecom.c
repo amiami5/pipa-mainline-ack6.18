@@ -3886,6 +3886,12 @@ static int __qseecom_process_reentrancy(struct qseecom_command_scm_resp *resp,
 	return ret;
 }
 
+#if IS_ENABLED(CONFIG_CRYPTO_DEV_QCE_SMMU_COMPAT)
+extern void pipa_qce_sync_ns_bufs(bool to_device);
+#else
+static inline void pipa_qce_sync_ns_bufs(bool to_device) {}
+#endif
+
 static int __qseecom_send_cmd(struct qseecom_dev_handle *data,
 			struct qseecom_send_cmd_req *req,
 			bool is_phys_adr)
@@ -4033,11 +4039,16 @@ static int __qseecom_send_cmd(struct qseecom_dev_handle *data,
 		}
 	}
 
+	if (!strcmp(data->client.app_name, "widevine"))
+		pipa_qce_sync_ns_bufs(true);
+
 	__qseecom_reentrancy_check_if_this_app_blocked(ptr_app);
 
 	ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1,
 				cmd_buf, cmd_len,
 				&resp, sizeof(resp));
+	if (!strcmp(data->client.app_name, "widevine"))
+		pipa_qce_sync_ns_bufs(false);
 	if (ret) {
 		pr_err("scm_call() failed with err: %d (app_id = %d)\n",
 					ret, data->client.app_id);

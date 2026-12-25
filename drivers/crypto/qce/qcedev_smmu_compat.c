@@ -48,13 +48,16 @@ struct qcedev_unmap_buf_req {
 
 struct qce_mapped_buf {
 	struct list_head list;
+	struct list_head ns_list;
 	int fd;
 	struct dma_buf *dmabuf;
 	struct dma_buf_attachment *attach;
 	struct sg_table *sgt;
+	struct device *dev;
 	dma_addr_t iova;
 	size_t mapped_len;
 	unsigned int ref_count;
+	bool is_secure;
 };
 
 struct qce_file_ctx {
@@ -69,9 +72,35 @@ struct qce_smmu_compat_dev {
 };
 
 static struct qce_smmu_compat_dev *g_qce_dev;
+static DEFINE_MUTEX(g_ns_bufs_lock);
+static LIST_HEAD(g_ns_bufs);
+
+void pipa_qce_sync_ns_bufs(bool to_device);
+
+void pipa_qce_sync_ns_bufs(bool to_device)
+{
+	struct qce_mapped_buf *entry;
+
+	mutex_lock(&g_ns_bufs_lock);
+	list_for_each_entry(entry, &g_ns_bufs, ns_list) {
+		if (to_device)
+			dma_sync_sgtable_for_device(entry->dev, entry->sgt,
+						    DMA_TO_DEVICE);
+		else
+			dma_sync_sgtable_for_cpu(entry->dev, entry->sgt,
+						 DMA_FROM_DEVICE);
+	}
+	mutex_unlock(&g_ns_bufs_lock);
+}
+EXPORT_SYMBOL_GPL(pipa_qce_sync_ns_bufs);
 
 static void qce_unmap_entry(struct qce_mapped_buf *entry)
 {
+	if (!entry->is_secure) {
+		mutex_lock(&g_ns_bufs_lock);
+		list_del(&entry->ns_list);
+		mutex_unlock(&g_ns_bufs_lock);
+	}
 	dma_buf_unmap_attachment(entry->attach, entry->sgt, DMA_BIDIRECTIONAL);
 	dma_buf_detach(entry->dmabuf, entry->attach);
 	dma_buf_put(entry->dmabuf);
@@ -109,6 +138,10 @@ static int qce_map_one_fd(struct qce_file_ctx *fctx, int fd,
 				return -EINVAL;
 			}
 			entry->ref_count++;
+			if (!entry->is_secure)
+				dma_sync_sgtable_for_device(entry->dev,
+							    entry->sgt,
+							    DMA_TO_DEVICE);
 			*out_vaddr = entry->iova + offset;
 			mutex_unlock(&fctx->lock);
 			dma_buf_put(dmabuf);
@@ -166,13 +199,22 @@ static int qce_map_one_fd(struct qce_file_ctx *fctx, int fd,
 	entry->dmabuf = dmabuf;
 	entry->attach = attach;
 	entry->sgt = sgt;
+	entry->dev = target_dev;
 	entry->iova = iova;
 	entry->mapped_len = total_len;
 	entry->ref_count = 1;
+	entry->is_secure = is_secure;
+	INIT_LIST_HEAD(&entry->ns_list);
 
 	mutex_lock(&fctx->lock);
 	list_add_tail(&entry->list, &fctx->mapped_bufs);
 	mutex_unlock(&fctx->lock);
+
+	if (!is_secure) {
+		mutex_lock(&g_ns_bufs_lock);
+		list_add_tail(&entry->ns_list, &g_ns_bufs);
+		mutex_unlock(&g_ns_bufs_lock);
+	}
 
 	*out_vaddr = iova + offset;
 	pr_debug("pipa-qce: mapped fd=%d secure=%d size=%u offset=%u iova=%#llx\n",
