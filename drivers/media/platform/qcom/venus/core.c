@@ -543,6 +543,54 @@ static int venus_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_remove_dynamic_nodes;
 
+	{
+		struct device_node *sec_np;
+		struct platform_device *sec_pdev;
+
+		sec_np = of_parse_phandle(dev->of_node, "qcom,sec-bitstream-dev", 0);
+		if (sec_np) {
+			sec_pdev = of_find_device_by_node(sec_np);
+			of_node_put(sec_np);
+			if (sec_pdev) {
+				core->sec_bitstream_dev = &sec_pdev->dev;
+				dma_set_mask_and_coherent(core->sec_bitstream_dev,
+							  0xe0000000 - 1);
+				dma_set_max_seg_size(core->sec_bitstream_dev,
+						     DMA_BIT_MASK(32));
+			}
+		}
+
+		sec_np = of_parse_phandle(dev->of_node, "qcom,sec-pixel-dev", 0);
+		if (sec_np) {
+			sec_pdev = of_find_device_by_node(sec_np);
+			of_node_put(sec_np);
+			if (sec_pdev) {
+				core->sec_pixel_dev = &sec_pdev->dev;
+				dma_set_mask_and_coherent(core->sec_pixel_dev,
+							  0xe0000000 - 1);
+				dma_set_max_seg_size(core->sec_pixel_dev,
+						     DMA_BIT_MASK(32));
+			}
+		}
+
+		sec_np = of_parse_phandle(dev->of_node, "qcom,sec-non-pixel-dev", 0);
+		if (sec_np) {
+			sec_pdev = of_find_device_by_node(sec_np);
+			of_node_put(sec_np);
+			if (sec_pdev) {
+				core->sec_non_pixel_dev = &sec_pdev->dev;
+				dma_set_mask_and_coherent(core->sec_non_pixel_dev,
+							  0x25800000 - 1);
+				dma_set_max_seg_size(core->sec_non_pixel_dev,
+						     DMA_BIT_MASK(32));
+			}
+		}
+
+		if (core->sec_bitstream_dev && core->sec_pixel_dev &&
+		    core->sec_non_pixel_dev)
+			dev_info(dev, "venus: secure context banks ready (bitstream/pixel/non-pixel)\n");
+	}
+
 	ret = venus_enumerate_codecs(core, VIDC_SESSION_TYPE_DEC);
 	if (ret)
 		goto err_of_depopulate;
@@ -602,6 +650,13 @@ static void venus_remove(struct platform_device *pdev)
 
 	venus_shutdown(core);
 	of_platform_depopulate(dev);
+
+	if (core->sec_bitstream_dev)
+		put_device(core->sec_bitstream_dev);
+	if (core->sec_pixel_dev)
+		put_device(core->sec_pixel_dev);
+	if (core->sec_non_pixel_dev)
+		put_device(core->sec_non_pixel_dev);
 
 	venus_firmware_deinit(core);
 
@@ -1061,6 +1116,10 @@ static const struct venus_resources sm8250_res = {
 	.vmem_size = 0,
 	.vmem_addr = 0,
 	.dma_mask = 0xe0000000 - 1,
+	.cp_start = 0,
+	.cp_size = 0x25800000,
+	.cp_nonpixel_start = 0x1000000,
+	.cp_nonpixel_size = 0x24800000,
 	.fwname = "qcom/vpu-1.0/venus.mbn",
 	.dec_nodename = "video-decoder",
 	.enc_nodename = "video-encoder",
@@ -1194,6 +1253,24 @@ static const struct of_device_id venus_dt_match[] = {
 };
 MODULE_DEVICE_TABLE(of, venus_dt_match);
 
+static int venus_sec_cb_probe(struct platform_device *pdev)
+{
+	return 0;
+}
+
+static const struct of_device_id venus_sec_cb_of_match[] = {
+	{ .compatible = "qcom,pipa-venus-sec-cb" },
+	{ }
+};
+
+static struct platform_driver venus_sec_cb_driver = {
+	.probe = venus_sec_cb_probe,
+	.driver = {
+		.name = "qcom-venus-sec-cb",
+		.of_match_table = venus_sec_cb_of_match,
+	},
+};
+
 static struct platform_driver qcom_venus_driver = {
 	.probe = venus_probe,
 	.remove = venus_remove,
@@ -1204,7 +1281,30 @@ static struct platform_driver qcom_venus_driver = {
 	},
 	.shutdown = venus_core_shutdown,
 };
-module_platform_driver(qcom_venus_driver);
+
+static int __init venus_core_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&venus_sec_cb_driver);
+	if (ret)
+		return ret;
+
+	ret = platform_driver_register(&qcom_venus_driver);
+	if (ret)
+		platform_driver_unregister(&venus_sec_cb_driver);
+
+	return ret;
+}
+
+static void __exit venus_core_exit(void)
+{
+	platform_driver_unregister(&qcom_venus_driver);
+	platform_driver_unregister(&venus_sec_cb_driver);
+}
+
+module_init(venus_core_init);
+module_exit(venus_core_exit);
 
 MODULE_ALIAS("platform:qcom-venus");
 MODULE_DESCRIPTION("Qualcomm Venus video encoder and decoder driver");

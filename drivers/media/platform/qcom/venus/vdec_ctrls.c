@@ -5,6 +5,7 @@
  */
 #include <linux/types.h>
 #include <media/v4l2-ctrls.h>
+#include <media/v4l2-mem2mem.h>
 
 #include "core.h"
 #include "helpers.h"
@@ -40,6 +41,29 @@ static int vdec_op_s_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_MPEG_VIDEO_DEC_CONCEAL_COLOR:
 		ctr->conceal_color = *ctrl->p_new.p_s64;
 		break;
+	case V4L2_CID_USER_QCOM_VENUS_SECURE: {
+		struct venus_core *core = inst->core;
+		struct vb2_queue *src_vq = v4l2_m2m_get_src_vq(inst->m2m_ctx);
+		struct vb2_queue *dst_vq = v4l2_m2m_get_dst_vq(inst->m2m_ctx);
+
+		if (vb2_is_busy(src_vq) || vb2_is_busy(dst_vq))
+			return -EBUSY;
+
+		if (ctrl->val) {
+			if (!core->sec_bitstream_dev || !core->sec_pixel_dev ||
+			    !core->sec_non_pixel_dev)
+				return -ENODEV;
+			inst->secure = true;
+			src_vq->dev = core->sec_bitstream_dev;
+			dst_vq->dev = core->sec_pixel_dev;
+		} else {
+			inst->secure = false;
+			src_vq->dev = core->dev;
+			dst_vq->dev = core->dev;
+		}
+		ctr->secure = ctrl->val;
+		break;
+	}
 	default:
 		return -EINVAL;
 	}
@@ -133,7 +157,7 @@ int vdec_ctrl_init(struct venus_inst *inst)
 	struct v4l2_ctrl *ctrl;
 	int ret;
 
-	ret = v4l2_ctrl_handler_init(&inst->ctrl_handler, 13);
+	ret = v4l2_ctrl_handler_init(&inst->ctrl_handler, 14);
 	if (ret)
 		return ret;
 
@@ -215,6 +239,22 @@ int vdec_ctrl_init(struct venus_inst *inst)
 	v4l2_ctrl_new_std(&inst->ctrl_handler, &vdec_ctrl_ops,
 			  V4L2_CID_MPEG_VIDEO_DEC_CONCEAL_COLOR, 0,
 			  0xffffffffffffLL, 1, 0x8000800010LL);
+
+	{
+		static const struct v4l2_ctrl_config secure_ctrl_cfg = {
+			.ops = &vdec_ctrl_ops,
+			.id = V4L2_CID_USER_QCOM_VENUS_SECURE,
+			.name = "Secure Session",
+			.type = V4L2_CTRL_TYPE_BOOLEAN,
+			.min = 0,
+			.max = 1,
+			.step = 1,
+			.def = 0,
+		};
+
+		v4l2_ctrl_new_custom(&inst->ctrl_handler, &secure_ctrl_cfg,
+				     NULL);
+	}
 
 	ret = inst->ctrl_handler.error;
 	if (ret) {

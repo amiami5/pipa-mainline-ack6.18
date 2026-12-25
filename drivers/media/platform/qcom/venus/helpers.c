@@ -4,6 +4,8 @@
  * Copyright (C) 2017 Linaro Ltd.
  */
 #include <linux/dma-buf.h>
+#include <linux/dma-heap.h>
+#include <linux/fcntl.h>
 #include <linux/idr.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
@@ -37,7 +39,79 @@ struct intbuf {
 	unsigned long attrs;
 	enum dpb_buf_owner owned_by;
 	u32 dpb_out_tag;
+	struct dma_buf *dmabuf;
+	struct dma_buf_attachment *attach;
+	struct sg_table *sgt;
 };
+
+static int venus_alloc_secure_intbuf(struct device *sec_dev,
+				     const char *heap_name,
+				     size_t size, struct intbuf *buf)
+{
+	struct dma_heap *heap;
+	struct dma_buf *dmabuf;
+	struct dma_buf_attachment *attach;
+	struct sg_table *sgt;
+	int ret;
+
+	if (!sec_dev)
+		return -ENODEV;
+
+	heap = dma_heap_find(heap_name);
+	if (!heap)
+		return -ENODEV;
+
+	dmabuf = dma_heap_buffer_alloc(heap, PAGE_ALIGN(size),
+				       O_RDWR | O_CLOEXEC, 0);
+	dma_heap_put(heap);
+	if (IS_ERR(dmabuf))
+		return PTR_ERR(dmabuf);
+
+	attach = dma_buf_attach(dmabuf, sec_dev);
+	if (IS_ERR(attach)) {
+		ret = PTR_ERR(attach);
+		goto err_put;
+	}
+
+	sgt = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
+	if (IS_ERR(sgt)) {
+		ret = PTR_ERR(sgt);
+		goto err_detach;
+	}
+
+	if (!sgt->sgl) {
+		ret = -ENOMEM;
+		goto err_unmap;
+	}
+
+	buf->dmabuf = dmabuf;
+	buf->attach = attach;
+	buf->sgt = sgt;
+	buf->da = sg_dma_address(sgt->sgl);
+	buf->va = NULL;
+	return 0;
+
+err_unmap:
+	dma_buf_unmap_attachment(attach, sgt, DMA_BIDIRECTIONAL);
+err_detach:
+	dma_buf_detach(dmabuf, attach);
+err_put:
+	dma_heap_buffer_free(dmabuf);
+	return ret;
+}
+
+static void venus_free_secure_intbuf(struct intbuf *buf)
+{
+	if (!buf->dmabuf)
+		return;
+
+	dma_buf_unmap_attachment(buf->attach, buf->sgt, DMA_BIDIRECTIONAL);
+	dma_buf_detach(buf->dmabuf, buf->attach);
+	dma_heap_buffer_free(buf->dmabuf);
+	buf->dmabuf = NULL;
+	buf->attach = NULL;
+	buf->sgt = NULL;
+}
 
 bool venus_helper_check_codec(struct venus_inst *inst, u32 v4l2_pixfmt)
 {
@@ -96,8 +170,11 @@ static void free_dpb_buf(struct venus_inst *inst, struct intbuf *buf)
 	ida_free(&inst->dpb_ids, buf->dpb_out_tag);
 
 	list_del_init(&buf->list);
-	dma_free_attrs(inst->core->dev, buf->size, buf->va, buf->da,
-		       buf->attrs);
+	if (buf->dmabuf)
+		venus_free_secure_intbuf(buf);
+	else
+		dma_free_attrs(inst->core->dev, buf->size, buf->va, buf->da,
+			       buf->attrs);
 	kfree(buf);
 }
 
@@ -203,11 +280,19 @@ int venus_helper_alloc_dpb_bufs(struct venus_inst *inst)
 		buf->size = dpb_size;
 		buf->attrs = DMA_ATTR_WRITE_COMBINE |
 			     DMA_ATTR_NO_KERNEL_MAPPING;
-		buf->va = dma_alloc_attrs(dev, buf->size, &buf->da, GFP_KERNEL,
-					  buf->attrs);
-		if (!buf->va) {
-			ret = -ENOMEM;
-			goto fail;
+		if (inst->secure) {
+			ret = venus_alloc_secure_intbuf(core->sec_pixel_dev,
+							"qcom,secure-pixel",
+							buf->size, buf);
+			if (ret)
+				goto fail;
+		} else {
+			buf->va = dma_alloc_attrs(dev, buf->size, &buf->da,
+						  GFP_KERNEL, buf->attrs);
+			if (!buf->va) {
+				ret = -ENOMEM;
+				goto fail;
+			}
 		}
 		buf->owned_by = DRIVER;
 
@@ -259,15 +344,26 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 		buf->size = bufreq.size;
 		buf->attrs = DMA_ATTR_WRITE_COMBINE |
 			     DMA_ATTR_NO_KERNEL_MAPPING;
-		buf->va = dma_alloc_attrs(dev, buf->size, &buf->da, GFP_KERNEL,
-					  buf->attrs);
-		if (!buf->va) {
-			dev_warn(dev, "intbufs_set_buffer: dma_alloc failed (type=%#x size=%u cnt=%u %ux%u fmt=%4.4s)\n",
-				 bufreq.type, bufreq.size, bufreq.count_actual,
-				 inst->width, inst->height,
-				 inst->fmt_out ? (const char *)&inst->fmt_out->pixfmt : "none");
-			ret = -ENOMEM;
-			goto fail;
+		if (inst->secure) {
+			ret = venus_alloc_secure_intbuf(core->sec_non_pixel_dev,
+							"qcom,secure-non-pixel",
+							buf->size, buf);
+			if (ret) {
+				dev_warn(dev, "intbufs_set_buffer: secure alloc failed (type=%#x size=%u ret=%d)\n",
+					 bufreq.type, bufreq.size, ret);
+				goto fail;
+			}
+		} else {
+			buf->va = dma_alloc_attrs(dev, buf->size, &buf->da,
+						  GFP_KERNEL, buf->attrs);
+			if (!buf->va) {
+				dev_warn(dev, "intbufs_set_buffer: dma_alloc failed (type=%#x size=%u cnt=%u %ux%u fmt=%4.4s)\n",
+					 bufreq.type, bufreq.size, bufreq.count_actual,
+					 inst->width, inst->height,
+					 inst->fmt_out ? (const char *)&inst->fmt_out->pixfmt : "none");
+				ret = -ENOMEM;
+				goto fail;
+			}
 		}
 
 		memset(&bd, 0, sizeof(bd));
@@ -288,7 +384,10 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 	return 0;
 
 dma_free:
-	dma_free_attrs(dev, buf->size, buf->va, buf->da, buf->attrs);
+	if (buf->dmabuf)
+		venus_free_secure_intbuf(buf);
+	else
+		dma_free_attrs(dev, buf->size, buf->va, buf->da, buf->attrs);
 fail:
 	kfree(buf);
 	return ret;
@@ -310,8 +409,11 @@ static int intbufs_unset_buffers(struct venus_inst *inst)
 		ret = hfi_session_unset_buffers(inst, &bd);
 
 		list_del_init(&buf->list);
-		dma_free_attrs(inst->core->dev, buf->size, buf->va, buf->da,
-			       buf->attrs);
+		if (buf->dmabuf)
+			venus_free_secure_intbuf(buf);
+		else
+			dma_free_attrs(inst->core->dev, buf->size, buf->va,
+				       buf->da, buf->attrs);
 		kfree(buf);
 	}
 
@@ -1497,7 +1599,8 @@ int venus_helper_vb2_buf_prepare(struct vb2_buffer *vb)
 	    vb2_plane_size(vb, 0) < inst->input_buf_size)
 		return -EINVAL;
 
-	if (vb->memory == VB2_MEMORY_DMABUF && vb->planes[0].dbuf) {
+	if (!inst->secure && vb->memory == VB2_MEMORY_DMABUF &&
+	    vb->planes[0].dbuf) {
 		enum dma_data_direction dir =
 			V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) ?
 			DMA_TO_DEVICE : DMA_FROM_DEVICE;

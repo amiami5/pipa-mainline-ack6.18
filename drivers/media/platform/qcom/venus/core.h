@@ -214,6 +214,9 @@ struct venus_core {
 	struct device *dev;
 	struct device *dev_dec;
 	struct device *dev_enc;
+	struct device *sec_bitstream_dev;
+	struct device *sec_pixel_dev;
+	struct device *sec_non_pixel_dev;
 	unsigned int use_tz;
 	struct video_firmware {
 		struct device *dev;
@@ -251,6 +254,8 @@ struct venus_core {
 	struct dma_iova_state *iova_state;
 };
 
+#define V4L2_CID_USER_QCOM_VENUS_SECURE		(V4L2_CID_USER_BASE + 0x10f0)
+
 struct vdec_controls {
 	u32 post_loop_deb_mode;
 	u32 profile;
@@ -258,6 +263,7 @@ struct vdec_controls {
 	u32 display_delay;
 	u32 display_delay_enable;
 	u64 conceal_color;
+	u32 secure;
 };
 
 struct venc_controls {
@@ -468,6 +474,7 @@ struct venus_inst {
 	struct list_head delayed_process;
 	struct work_struct delayed_process_work;
 	bool nonblock;
+	bool secure;
 
 	struct v4l2_ctrl_handler ctrl_handler;
 	union {
