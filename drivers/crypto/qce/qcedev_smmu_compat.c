@@ -58,6 +58,7 @@ struct qce_mapped_buf {
 	size_t mapped_len;
 	unsigned int ref_count;
 	bool is_secure;
+	bool needs_sync;
 };
 
 struct qce_file_ctx {
@@ -96,7 +97,7 @@ EXPORT_SYMBOL_GPL(pipa_qce_sync_ns_bufs);
 
 static void qce_unmap_entry(struct qce_mapped_buf *entry)
 {
-	if (!entry->is_secure) {
+	if (entry->needs_sync) {
 		mutex_lock(&g_ns_bufs_lock);
 		list_del(&entry->ns_list);
 		mutex_unlock(&g_ns_bufs_lock);
@@ -138,7 +139,7 @@ static int qce_map_one_fd(struct qce_file_ctx *fctx, int fd,
 				return -EINVAL;
 			}
 			entry->ref_count++;
-			if (!entry->is_secure)
+			if (entry->needs_sync)
 				dma_sync_sgtable_for_device(entry->dev,
 							    entry->sgt,
 							    DMA_TO_DEVICE);
@@ -204,13 +205,16 @@ static int qce_map_one_fd(struct qce_file_ctx *fctx, int fd,
 	entry->mapped_len = total_len;
 	entry->ref_count = 1;
 	entry->is_secure = is_secure;
+	entry->needs_sync = !is_secure &&
+			    (!dmabuf->exp_name ||
+			     strcmp(dmabuf->exp_name, "system-uncached") != 0);
 	INIT_LIST_HEAD(&entry->ns_list);
 
 	mutex_lock(&fctx->lock);
 	list_add_tail(&entry->list, &fctx->mapped_bufs);
 	mutex_unlock(&fctx->lock);
 
-	if (!is_secure) {
+	if (entry->needs_sync) {
 		mutex_lock(&g_ns_bufs_lock);
 		list_add_tail(&entry->ns_list, &g_ns_bufs);
 		mutex_unlock(&g_ns_bufs_lock);

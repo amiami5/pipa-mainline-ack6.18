@@ -141,8 +141,13 @@ static long pipa_ion_alloc(void __user *argp)
 				/*
 				 * Map adsp (22) and system (25) heaps to dma-buf
 				 * system/system-uncached based on ION cached flag.
+				 * Force uncached for Widevine DRM service scratch
+				 * buffers since QCE (1dfa000.crypto) is non-coherent.
 				 */
-				name = (data.flags & PIPA_ION_FLAG_CACHED) ?
+				bool force_uncached =
+					!strncmp(current->comm, "drm@1.", 6) ||
+					!strncmp(current->group_leader->comm, "drm@1.", 6);
+				name = ((data.flags & PIPA_ION_FLAG_CACHED) && !force_uncached) ?
 				       "system" : "system-uncached";
 			} else {
 				name = pipa_ion_heaps[i].name;
