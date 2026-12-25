@@ -337,6 +337,11 @@ static void qcom_smmu_set_actlr_dev(struct device *dev, struct arm_smmu_device *
 	arm_smmu_cb_write(smmu, cbndx, ARM_SMMU_CB_ACTLR, (unsigned long)match->data);
 }
 
+#if IS_ENABLED(CONFIG_QCOM_SECURE_BUFFER)
+static void *qcom_smmu_sec_pgtable_alloc(void *cookie, size_t size, gfp_t gfp);
+static void qcom_smmu_sec_pgtable_free(void *cookie, void *pages, size_t size);
+#endif
+
 static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 		struct io_pgtable_cfg *pgtbl_cfg, struct device *dev)
 {
@@ -346,13 +351,36 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 	const struct of_device_id *client_match;
 	int cbndx = smmu_domain->cfg.cbndx;
 	struct adreno_smmu_priv *priv;
+	u32 secure_vmid;
 
 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
+	smmu_domain->secure_vmid = VMID_INVAL;
 
 	client_match = qsmmu->data->client_match;
 
 	if (client_match)
 		qcom_smmu_set_actlr_dev(dev, smmu, cbndx, client_match);
+
+#if IS_ENABLED(CONFIG_QCOM_SECURE_BUFFER)
+	if (dev && dev->of_node &&
+	    !of_property_read_u32(dev->of_node, "qcom,iommu-vmid", &secure_vmid)) {
+		smmu_domain->secure_vmid = secure_vmid;
+		pgtbl_cfg->alloc = qcom_smmu_sec_pgtable_alloc;
+		pgtbl_cfg->free = qcom_smmu_sec_pgtable_free;
+		priv = dev_get_drvdata(dev);
+		if (priv) {
+			priv->cookie = smmu_domain;
+			priv->get_context_bank = qcom_adreno_smmu_get_context_bank;
+			priv->get_asid = qcom_adreno_smmu_get_asid;
+			priv->get_fault_info = qcom_adreno_smmu_get_fault_info;
+			priv->set_stall = qcom_adreno_smmu_set_stall;
+		}
+		dev_info(dev, "arm-smmu-qcom: adreno secure context bank %d enabled for %s (vmid=%#x)\n",
+			 cbndx, msm_secure_vmid_to_string(secure_vmid),
+			 secure_vmid);
+		return 0;
+	}
+#endif
 
 	/* Only enable split pagetables for the GPU device (SID 0) */
 	if (!qcom_adreno_smmu_is_gpu_device(dev))

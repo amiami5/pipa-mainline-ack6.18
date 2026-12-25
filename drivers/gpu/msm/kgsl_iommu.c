@@ -2672,8 +2672,32 @@ err:
 static int iommu_probe_secure_context(struct kgsl_device *device,
 		struct device_node *parent)
 {
-	/* Protected GPU mappings need a real secure-domain backend. */
-	return -EOPNOTSUPP;
+	struct kgsl_iommu *iommu = KGSL_IOMMU(device);
+	struct kgsl_mmu *mmu = &device->mmu;
+	int ret;
+
+	if (!IS_ENABLED(CONFIG_QCOM_SECURE_BUFFER))
+		return -EOPNOTSUPP;
+
+	ret = kgsl_iommu_setup_context(mmu, parent, &iommu->secure_context,
+		"gfx3d_secure", kgsl_iommu_default_fault_handler);
+	if (ret)
+		return ret;
+
+	mmu->secured = true;
+	mmu->securepagetable = kgsl_iommu_secure_pagetable(mmu);
+	if (IS_ERR(mmu->securepagetable)) {
+		ret = PTR_ERR(mmu->securepagetable);
+		mmu->securepagetable = NULL;
+		mmu->secured = false;
+		kgsl_iommu_detach_context(&iommu->secure_context);
+		return ret;
+	}
+
+	dev_info(&device->pdev->dev,
+		 "pipa-kgsl: secure context bank %d ready\n",
+		 iommu->secure_context.cb_num);
+	return 0;
 }
 
 static const char * const kgsl_iommu_clocks[] = {
