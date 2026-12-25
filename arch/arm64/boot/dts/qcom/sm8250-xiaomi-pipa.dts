@@ -1350,11 +1350,22 @@
 		qcom,iommu-vmid = <0xB>; /* VMID_CP_NON_PIXEL */
 		status = "okay";
 	};
+
+	dpu_sec_pixel: dpu-sec-pixel {
+		compatible = "qcom,pipa-dpu-sec-cb";
+		iommus = <&apps_smmu 0x821 0x400>;
+		qcom,iommu-vmid = <0xa>; /* VMID_CP_PIXEL */
+		status = "okay";
+	};
 };
 
 &venus {
 	qcom,sec-bitstream-dev = <&venus_sec_bitstream>;
 	qcom,sec-pixel-dev = <&venus_sec_pixel>;
 	qcom,sec-non-pixel-dev = <&venus_sec_non_pixel>;
+};
+
+&mdss_mdp {
+	qcom,sec-pixel-dev = <&dpu_sec_pixel>;
 };
 

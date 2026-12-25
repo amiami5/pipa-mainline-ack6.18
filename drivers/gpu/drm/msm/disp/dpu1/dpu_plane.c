@@ -1379,6 +1379,9 @@ static void dpu_plane_sspp_update_pipe(struct drm_plane *plane,
 		trace_dpu_plane_set_scanout(pipe, layout);
 		pipe->sspp->ops.setup_sourceaddress(pipe, layout);
 	}
+	if (pipe->sspp->ops.setup_secure)
+		pipe->sspp->ops.setup_secure(pipe,
+					     msm_framebuffer_is_secure(state->fb));
 
 	/* override for color fill */
 	if (pdpu->color_fill & DPU_PLANE_COLOR_FILL_FLAG) {

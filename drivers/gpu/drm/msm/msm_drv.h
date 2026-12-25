@@ -254,6 +254,7 @@ struct dma_buf *msm_gem_prime_export(struct drm_gem_object *obj, int flags);
 int msm_gem_prime_pin(struct drm_gem_object *obj);
 void msm_gem_prime_unpin(struct drm_gem_object *obj);
 
+bool msm_framebuffer_is_secure(struct drm_framebuffer *fb);
 int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb);
 void msm_framebuffer_cleanup(struct drm_framebuffer *fb, bool needed_dirtyfb);
 uint32_t msm_framebuffer_iova(struct drm_framebuffer *fb, int plane);

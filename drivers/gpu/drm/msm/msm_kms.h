@@ -142,6 +142,7 @@ struct msm_drm_thread {
 struct msm_kms {
 	const struct msm_kms_funcs *funcs;
 	struct drm_device *dev;
+	struct device *sec_pixel_dev;
 
 	struct hdmi *hdmi;
 
