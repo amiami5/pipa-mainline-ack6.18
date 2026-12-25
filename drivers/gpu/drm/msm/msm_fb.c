@@ -54,9 +54,29 @@ static int msm_framebuffer_dirtyfb(struct drm_framebuffer *fb,
 					 clips, num_clips);
 }
 
+static void msm_framebuffer_destroy(struct drm_framebuffer *fb)
+{
+	struct msm_framebuffer *msm_fb = to_msm_framebuffer(fb);
+	int i, n = fb->format->num_planes;
+
+	for (i = 0; i < n; i++) {
+		if (msm_fb->sec_attach[i]) {
+			dma_buf_unmap_attachment(msm_fb->sec_attach[i],
+						 msm_fb->sec_sgt[i],
+						 DMA_TO_DEVICE);
+			dma_buf_detach(fb->obj[i]->dma_buf,
+				       msm_fb->sec_attach[i]);
+			msm_fb->sec_attach[i] = NULL;
+			msm_fb->sec_sgt[i] = NULL;
+		}
+	}
+
+	drm_gem_fb_destroy(fb);
+}
+
 static const struct drm_framebuffer_funcs msm_framebuffer_funcs = {
 	.create_handle = drm_gem_fb_create_handle,
-	.destroy = drm_gem_fb_destroy,
+	.destroy = msm_framebuffer_destroy,
 	.dirty = msm_framebuffer_dirtyfb,
 };
 

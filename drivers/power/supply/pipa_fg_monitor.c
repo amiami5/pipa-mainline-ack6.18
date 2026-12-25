@@ -1781,6 +1781,9 @@ static int pipa_fg_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
 		val->intval = 0;
 		return 0;
+	case POWER_SUPPLY_PROP_TECHNOLOGY:
+		val->intval = POWER_SUPPLY_TECHNOLOGY_LIPO;
+		return 0;
 	default:
 		return -EINVAL;
 	}
@@ -1800,6 +1803,7 @@ static enum power_supply_property pipa_fg_properties[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
+	POWER_SUPPLY_PROP_TECHNOLOGY,
 };
 
 /* User controls may reduce the firmware FCC and restore it up to the probe

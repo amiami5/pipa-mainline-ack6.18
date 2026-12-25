@@ -114,10 +114,10 @@ static int ktz8866_backlight_update_status(struct backlight_device *backlight_de
 	if (ret)
 		dev_err(&ktz->client->dev, "backlight readback failed: %d\n", ret);
 	else
-		dev_info(&ktz->client->dev,
-			 "pipa-backlight: requested=%u enable=%#x brightness=%u power=%u state=%#x\n",
-			 requested, enable, (msb << 3) | (lsb & 7),
-			 backlight_dev->props.power, backlight_dev->props.state);
+		dev_dbg(&ktz->client->dev,
+			"pipa-backlight: requested=%u enable=%#x brightness=%u power=%u state=%#x\n",
+			requested, enable, (msb << 3) | (lsb & 7),
+			backlight_dev->props.power, backlight_dev->props.state);
 	/* Read only: retain raw values rather than guessing fault meanings. */
 	{
 		static const unsigned int regs[] = {
@@ -134,8 +134,8 @@ static int ktz8866_backlight_update_status(struct backlight_device *backlight_de
 				dev_err(&ktz->client->dev,
 					"pipa-backlight: reg=%#x error=%d\n", regs[i], ret);
 			else
-				dev_info(&ktz->client->dev,
-					 "pipa-backlight: reg=%#x value=%#x\n", regs[i], value);
+				dev_dbg(&ktz->client->dev,
+					"pipa-backlight: reg=%#x value=%#x\n", regs[i], value);
 		}
 	}
 

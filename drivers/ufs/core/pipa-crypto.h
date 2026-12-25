@@ -52,7 +52,7 @@ static int pipa_ice_program_wrapped(struct ufs_hba *hba,
 	ufshcd_hold(hba);
 	ret = qcom_scm_qseecom_call(SCM_SIP_FNID(SCM_SVC_ES, 5), &desc, false);
 	ufshcd_release(hba);
-	dev_info_ratelimited(hba->dev,
+	dev_dbg(hba->dev,
 		"pipa-ice: wrapped program slot=%u size=%u dus=%u ret=%d\n",
 		slot, key->size, dus, ret);
 	pipa_ice_free_shm(&shm);
@@ -107,7 +107,7 @@ static int pipa_ice_derive_secret(struct blk_crypto_profile *profile,
 	qtee_shmbridge_inv_shm_buf(&out);
 	if (!ret)
 		memcpy(secret, out.vaddr, BLK_CRYPTO_SW_SECRET_SIZE);
-	pr_info_ratelimited("pipa-ice: derive secret size=%zu ret=%d\n", size, ret);
+	pr_debug("pipa-ice: derive secret size=%zu ret=%d\n", size, ret);
 	pipa_ice_free_shm(&out);
 free_in:
 	pipa_ice_free_shm(&in);

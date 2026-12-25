@@ -245,8 +245,8 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 	ret = __scm_smc_do(dev, &smc, &smc_res, atomic);
 #if IS_ENABLED(CONFIG_QTEE_SHM_BRIDGE)
 	if (qsee_shm.vaddr) {
-		pr_info_ratelimited("pipa-qsee-extargs: cmd=%u pa=%pa transport=%d raw=%#lx\n",
-				desc->cmd, &qsee_shm.paddr, ret, smc_res.a0);
+		pr_debug("pipa-qsee-extargs: cmd=%u pa=%pa transport=%d raw=%#lx\n",
+			 desc->cmd, &qsee_shm.paddr, ret, smc_res.a0);
 		qtee_shmbridge_free_shm(&qsee_shm);
 	}
 #endif

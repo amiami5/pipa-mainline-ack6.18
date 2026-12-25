@@ -88,7 +88,7 @@ static void nt36532_set_lpm(struct nt36532 *ctx, bool enable,
 			ctx->dsi[i]->mode_flags &= ~MIPI_DSI_MODE_LPM;
 	}
 
-	dev_err(&ctx->dsi[0]->dev,
+	dev_dbg(&ctx->dsi[0]->dev,
 		"pipa-display: %s mode=%s flags0=0x%lx flags1=0x%lx\n",
 		command, enable ? "LP" : "HS", ctx->dsi[0]->mode_flags,
 		ctx->dsi[1] ? ctx->dsi[1]->mode_flags : 0UL);
@@ -128,7 +128,7 @@ static void nt36532_read_status(struct nt36532 *ctx, const char *stage)
 	errors_ret = mipi_dsi_dcs_read(dsi, MIPI_DCS_GET_ERROR_COUNT_ON_DSI,
 					&errors, sizeof(errors));
 
-	dev_err(dev,
+	dev_dbg(dev,
 		"pipa-panel-status: %s power=0x%02x ret=%d signal=0x%02x ret=%d diagnostic=0x%02x ret=%d errors=0x%02x ret=%d\n",
 		stage, power, power_ret, signal, signal_ret,
 		diagnostic, diagnostic_ret, errors, errors_ret);
@@ -196,7 +196,7 @@ static int pipa_init_sequence(struct nt36532 *ctx)
 	mipi_dsi_dcs_write_seq(dsi, MIPI_DCS_ENTER_IDLE_MODE, 0xf2);
 
 	ret = mipi_dsi_dcs_set_pixel_format(dsi, 0xef);
-	dev_err(dev, "pipa-panel-stage: set-pixel-format ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: set-pixel-format ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(dev, "Failed to set pixel format: %d\n", ret);
 		return ret;
@@ -371,7 +371,7 @@ static int pipa_init_sequence(struct nt36532 *ctx)
 	mipi_dsi_dcs_write_seq(dsi, 0x51, 0x0f, 0xff);
 	mipi_dsi_dcs_write_seq(dsi, 0x53, 0x24);
 	ret = mipi_dsi_dcs_exit_sleep_mode(dsi);
-	dev_err(dev, "pipa-panel-stage: exit-sleep ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: exit-sleep ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(dev, "Failed to exit sleep mode: %d\n", ret);
 		return ret;
@@ -379,7 +379,7 @@ static int pipa_init_sequence(struct nt36532 *ctx)
 	msleep(70);
 
 	ret = mipi_dsi_dcs_set_display_on(dsi);
-	dev_err(dev, "pipa-panel-stage: display-on ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: display-on ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(dev, "Failed to set display on: %d\n", ret);
 		return ret;
@@ -428,7 +428,7 @@ static int nt36532_off(struct nt36532 *ctx)
 	mipi_dsi_dcs_write_seq(dsi, 0xff, 0x10);
 	nt36532_set_lpm(ctx, false, "display-off 0x28");
 	ret = mipi_dsi_dcs_set_display_off(dsi);
-	dev_err(dev, "pipa-panel-stage: display-off ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: display-off ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(dev, "Failed to set display off: %d\n", ret);
 		return ret;
@@ -437,7 +437,7 @@ static int nt36532_off(struct nt36532 *ctx)
 
 	nt36532_set_lpm(ctx, true, "enter-sleep 0x10");
 	ret = mipi_dsi_dcs_enter_sleep_mode(dsi);
-	dev_err(dev, "pipa-panel-stage: enter-sleep ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: enter-sleep ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(dev, "Failed to enter sleep mode: %d\n", ret);
 		return ret;
@@ -473,7 +473,7 @@ static int nt36532_prepare(struct drm_panel *panel)
 	bool fast_resume = ctx->retained_for_gesture && READ_ONCE(fast_gesture_resume);
 	int ret;
 
-	dev_err(dev, "pipa-display: panel prepare begin\n");
+	dev_dbg(dev, "pipa-display: panel prepare begin\n");
 	if (ctx->retained_for_refresh) {
 		ctx->retained_for_refresh = false;
 		dev_info(dev, "pipa-refresh-retain: reuse powered panel state\n");
@@ -492,7 +492,7 @@ static int nt36532_prepare(struct drm_panel *panel)
 	} else {
 		ret = regulator_bulk_enable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
 	}
-	dev_err(dev, "pipa-panel-stage: regulator-enable ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: regulator-enable ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(dev, "Failed to enable regulators: %d\n", ret);
 		return ret;
@@ -521,7 +521,7 @@ static int nt36532_prepare(struct drm_panel *panel)
 	msleep(fast_resume ? 15 : 120);
 		
 	ret = ctx->desc->init_sequence(ctx);
-	dev_err(dev, "pipa-panel-stage: init-sequence ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: init-sequence ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(panel->dev, "failed to initialize panel: %d\n", ret);
 		goto fail;
@@ -531,19 +531,19 @@ static int nt36532_prepare(struct drm_panel *panel)
 		nt36532_read_display_maker(ctx);
 	}
 
-	dev_err(dev, "pipa-display: PPS pic_width=%u\n",
+	dev_dbg(dev, "pipa-display: PPS pic_width=%u\n",
 		ctx->dsc.pic_width);
 	drm_dsc_pps_payload_pack(&pps, &ctx->dsc);
 
 	ret = mipi_dsi_picture_parameter_set(dsi, &pps);
-	dev_err(dev, "pipa-panel-stage: pps ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: pps ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(panel->dev, "failed to transmit PPS: %d\n", ret);
 		goto fail;
 	}
 
 	ret = mipi_dsi_compression_mode(dsi, true);
-	dev_err(dev, "pipa-panel-stage: compression-enable ret=%d\n", ret);
+	dev_dbg(dev, "pipa-panel-stage: compression-enable ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(dev, "failed to enable compression mode: %d\n", ret);
 		goto fail;
@@ -554,7 +554,7 @@ static int nt36532_prepare(struct drm_panel *panel)
 		msleep(120);
 	nt36532_read_status(ctx, "after-dsc-enable");
 
-	dev_err(dev, "pipa-display: panel prepare end\n");
+	dev_dbg(dev, "pipa-display: panel prepare end\n");
 	return 0;
 
 fail:
@@ -574,7 +574,7 @@ static int nt36532_enable(struct drm_panel *panel)
 	u8 command[2];
 	int ret;
 
-	dev_err(dev, "pipa-display: panel enable begin\n");
+	dev_dbg(dev, "pipa-display: panel enable begin\n");
 
 	usleep_range(10000, 11000);
 	if (connector && connector->state && connector->state->crtc &&
@@ -600,7 +600,7 @@ static int nt36532_enable(struct drm_panel *panel)
 	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, command, sizeof(command));
 	if (dsi_ctx.accum_err)
 		return dsi_ctx.accum_err;
-	dev_info(dev, "pipa-refresh: %u Hz scan sync B3=%02x B2=%02x\n",
+	dev_dbg(dev, "pipa-refresh: %u Hz scan sync B3=%02x B2=%02x\n",
 		 refresh, b3, b2);
 
 	msleep(28);
@@ -609,7 +609,7 @@ static int nt36532_enable(struct drm_panel *panel)
 	if (ret)
 		return ret;
 
-	dev_err(dev, "pipa-display: panel enable end ret=0 (no duplicate 0x29)\n");
+	dev_dbg(dev, "pipa-display: panel enable end ret=0 (no duplicate 0x29)\n");
 	return 0;
 }
 
@@ -619,7 +619,7 @@ static int nt36532_disable(struct drm_panel *panel)
 	struct device *dev = &ctx->dsi[0]->dev;
 	int ret = 0;
 
-	dev_err(dev, "pipa-display: panel disable begin\n");
+	dev_dbg(dev, "pipa-display: panel disable begin\n");
 	if (!nt36532_refresh_only(ctx)) {
 		/* Hide the panel before the required touch/DSI sleep waits. */
 		ret = backlight_disable(ctx->backlight);
@@ -634,10 +634,10 @@ static int nt36532_disable(struct drm_panel *panel)
 	} else {
 		dev_info(dev, "pipa-refresh-retain: keep backlight during modeset\n");
 	}
-	dev_err(dev,
+	dev_dbg(dev,
 		"pipa-display: skip off commands until video engine is disabled\n");
 
-	dev_err(dev, "pipa-display: panel disable end ret=%d\n", ret);
+	dev_dbg(dev, "pipa-display: panel disable end ret=%d\n", ret);
 	return ret;
 }
 
@@ -645,7 +645,7 @@ static int nt36532_unprepare(struct drm_panel *panel)
 {
 	struct nt36532 *ctx = to_nt36532(panel);
 
-	dev_err(&ctx->dsi[0]->dev, "pipa-display: panel unprepare begin\n");
+	dev_dbg(&ctx->dsi[0]->dev, "pipa-display: panel unprepare begin\n");
 	if (READ_ONCE(retain_refresh_state) && ctx->last_refresh &&
 	    ctx->connector && ctx->connector->state &&
 	    ctx->connector->state->crtc) {
@@ -684,7 +684,7 @@ static int nt36532_unprepare(struct drm_panel *panel)
 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 	regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
 
-	dev_err(&ctx->dsi[0]->dev, "pipa-display: panel unprepare end\n");
+	dev_dbg(&ctx->dsi[0]->dev, "pipa-display: panel unprepare end\n");
 	return 0;
 }
 

@@ -424,7 +424,7 @@ int dsi_link_clk_set_rate_6g(struct msm_dsi_host *msm_host)
 			return ret;
 		}
 	}
-	pr_info("pipa-link: host=%d pixel=%lu/%lu byte=%lu/%lu intf=%lu\n",
+	pr_debug("pipa-link: host=%d pixel=%lu/%lu byte=%lu/%lu intf=%lu\n",
 		msm_host->id, msm_host->pixel_clk_rate,
 		clk_get_rate(msm_host->pixel_clk), msm_host->byte_clk_rate,
 		clk_get_rate(msm_host->byte_clk), msm_host->byte_intf_clk ?
@@ -991,8 +991,8 @@ static void dsi_update_dsc_timing(struct msm_dsi_host *msm_host, bool is_cmd_mod
 	} else {
 		reg |= DSI_VIDEO_COMPRESSION_MODE_CTRL_WC(bytes_per_pkt);
 		dsi_write(msm_host, REG_DSI_VIDEO_COMPRESSION_MODE_CTRL, reg);
-		dev_info(&msm_host->pdev->dev,
-			 "pipa-dsi-audit: host%u dsc ctrl=%08x slices=%u spp=%u chunk=%u pic=%ux%u\n",
+		dev_dbg(&msm_host->pdev->dev,
+			"pipa-dsi-audit: host%u dsc ctrl=%08x slices=%u spp=%u chunk=%u pic=%ux%u\n",
 			 msm_host->id, reg, slice_per_intf,
 			 msm_host->dsc_slice_per_pkt, dsc->slice_chunk_size,
 			 dsc->pic_width, dsc->pic_height);
@@ -1087,8 +1087,8 @@ static void dsi_timing_setup(struct msm_dsi_host *msm_host, bool is_bonded_dsi)
 		h_total += hdisplay;
 		ha_end = ha_start + hdisplay;
 	}
-	dev_info(&msm_host->pdev->dev,
-		 "pipa-dsi-audit: host%u rate=%u clock=%d bonded=%u wide=%u h=%u active=%u..%u sync=%u v=%u active=%u..%u sync=%u pixel=%lu byte=%lu\n",
+	dev_dbg(&msm_host->pdev->dev,
+		"pipa-dsi-audit: host%u rate=%u clock=%d bonded=%u wide=%u h=%u active=%u..%u sync=%u v=%u active=%u..%u sync=%u pixel=%lu byte=%lu\n",
 		 msm_host->id, drm_mode_vrefresh(mode), mode->clock,
 		 is_bonded_dsi, wide_bus_enabled, h_total, ha_start, ha_end,
 		 hs_end, v_total, va_start, va_end, vs_end,
