@@ -142,6 +142,7 @@
 		compatible = "dongwoon,dw9714";
 		reg = <0x0c>;
 		vcc-supply = <&vreg_l7c_2p85>;
+		vio-supply = <&vreg_l1c_1p8>;
 	};
 
 	camera_wide: camera@10 {

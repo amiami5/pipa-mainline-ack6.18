@@ -39,6 +39,7 @@ struct dw9714_device {
 	struct v4l2_subdev sd;
 	u16 current_val;
 	struct regulator *vcc;
+	struct regulator *vio;
 	struct gpio_desc *powerdown_gpio;
 };
 
@@ -54,15 +55,18 @@ static inline struct dw9714_device *sd_to_dw9714_vcm(struct v4l2_subdev *subdev)
 
 static int dw9714_i2c_write(struct i2c_client *client, u16 data)
 {
-	int ret;
+	int ret, attempt;
 	__be16 val = cpu_to_be16(data);
 
-	ret = i2c_master_send(client, (const char *)&val, sizeof(val));
-	if (ret != sizeof(val)) {
-		dev_err(&client->dev, "I2C write fail\n");
-		return -EIO;
+	for (attempt = 0; attempt < 2; attempt++) {
+		ret = i2c_master_send(client, (const char *)&val, sizeof(val));
+		if (ret == sizeof(val))
+			return 0;
+		usleep_range(2000, 3000);
 	}
-	return 0;
+
+	dev_err(&client->dev, "I2C write fail\n");
+	return -EIO;
 }
 
 static int dw9714_t_focus_vcm(struct dw9714_device *dw9714_dev, u16 val)
@@ -143,9 +147,18 @@ static int dw9714_power_up(struct dw9714_device *dw9714_dev)
 {
 	int ret;
 
+	if (dw9714_dev->vio) {
+		ret = regulator_enable(dw9714_dev->vio);
+		if (ret)
+			return ret;
+	}
+
 	ret = regulator_enable(dw9714_dev->vcc);
-	if (ret)
+	if (ret) {
+		if (dw9714_dev->vio)
+			regulator_disable(dw9714_dev->vio);
 		return ret;
+	}
 
 	gpiod_set_value_cansleep(dw9714_dev->powerdown_gpio, 0);
 
@@ -156,9 +169,15 @@ static int dw9714_power_up(struct dw9714_device *dw9714_dev)
 
 static int dw9714_power_down(struct dw9714_device *dw9714_dev)
 {
+	int ret;
+
 	gpiod_set_value_cansleep(dw9714_dev->powerdown_gpio, 1);
 
-	return regulator_disable(dw9714_dev->vcc);
+	ret = regulator_disable(dw9714_dev->vcc);
+	if (dw9714_dev->vio)
+		regulator_disable(dw9714_dev->vio);
+
+	return ret;
 }
 
 static int dw9714_probe(struct i2c_client *client)
@@ -174,6 +193,16 @@ static int dw9714_probe(struct i2c_client *client)
 	dw9714_dev->vcc = devm_regulator_get(&client->dev, "vcc");
 	if (IS_ERR(dw9714_dev->vcc))
 		return PTR_ERR(dw9714_dev->vcc);
+
+	dw9714_dev->vio = devm_regulator_get_optional(&client->dev, "vio");
+	if (IS_ERR(dw9714_dev->vio)) {
+		if (PTR_ERR(dw9714_dev->vio) == -ENODEV)
+			dw9714_dev->vio = NULL;
+		else
+			return dev_err_probe(&client->dev,
+					     PTR_ERR(dw9714_dev->vio),
+					     "could not get vio regulator\n");
+	}
 
 	dw9714_dev->powerdown_gpio = devm_gpiod_get_optional(&client->dev,
 							     "powerdown",
