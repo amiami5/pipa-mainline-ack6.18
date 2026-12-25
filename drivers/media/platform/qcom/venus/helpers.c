@@ -639,9 +639,12 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 	fdata.clnt_data = vbuf->vb2_buf.index;
 
 	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+		unsigned int payload = vb2_get_plane_payload(vb, 0);
+
 		fdata.buffer_type = HFI_BUFFER_INPUT;
-		fdata.filled_len = vb2_get_plane_payload(vb, 0);
 		fdata.offset = vb->planes[0].data_offset;
+		fdata.filled_len = payload > fdata.offset ?
+				   payload - fdata.offset : 0;
 
 		if (vbuf->flags & V4L2_BUF_FLAG_LAST || !fdata.filled_len)
 			fdata.flags |= HFI_BUFFERFLAG_EOS;
@@ -1608,6 +1611,17 @@ int venus_helper_vb2_buf_prepare(struct vb2_buffer *vb)
 	struct venus_inst *inst = vb2_get_drv_priv(vb->vb2_queue);
 	unsigned int out_buf_size = venus_helper_get_opb_size(inst);
 	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
+	struct venus_buffer *buf = to_venus_buffer(vbuf);
+	dma_addr_t da;
+
+	buf->size = vb2_plane_size(vb, 0);
+	da = vb2_dma_contig_plane_dma_addr(vb, 0);
+	if (inst->secure && buf->dma_addr && buf->dma_addr != da)
+		dev_info_ratelimited(inst->core->dev,
+				     "venus-sec: dmabuf da updated type=%u idx=%u %pad -> %pad off=%u\n",
+				     vb->type, vb->index, &buf->dma_addr, &da,
+				     vb->planes[0].data_offset);
+	buf->dma_addr = da;
 
 	if (V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type)) {
 		if (vbuf->field == V4L2_FIELD_ANY)
