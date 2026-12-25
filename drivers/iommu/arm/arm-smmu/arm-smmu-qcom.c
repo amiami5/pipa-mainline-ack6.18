@@ -8,6 +8,10 @@
 #include <linux/delay.h>
 #include <linux/of_device.h>
 #include <linux/firmware/qcom/qcom_scm.h>
+#include <linux/gfp.h>
+#include <linux/scatterlist.h>
+#include <linux/workqueue.h>
+#include <soc/qcom/secure_buffer.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 
@@ -417,6 +421,122 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ }
 };
 
+#if IS_ENABLED(CONFIG_QCOM_SECURE_BUFFER)
+struct qcom_smmu_sec_free_work {
+	struct work_struct work;
+	void *pages;
+	size_t alloc_size;
+	int secure_vmid;
+};
+
+static void qcom_smmu_sec_pgtable_unassign_and_free(void *pages,
+						    size_t alloc_size,
+						    int secure_vmid)
+{
+	struct sg_table sgt;
+	u32 src_vmids[2] = { VMID_HLOS, (u32)secure_vmid };
+	int dest_vmid = VMID_HLOS;
+	int dest_perm = PERM_READ | PERM_WRITE | PERM_EXEC;
+	int ret;
+
+	if (sg_alloc_table(&sgt, 1, GFP_KERNEL)) {
+		pr_err("arm-smmu-qcom: failed to alloc sgt for secure pt unassign; leaking %zu bytes safely\n",
+		       alloc_size);
+		return;
+	}
+
+	sg_set_page(sgt.sgl, virt_to_page(pages), alloc_size, 0);
+	ret = hyp_assign_table(&sgt, src_vmids, 2, &dest_vmid, &dest_perm, 1);
+	sg_free_table(&sgt);
+
+	if (ret) {
+		pr_err("arm-smmu-qcom: failed to unassign secure pt (vmid=%d, ret=%d); leaking %zu bytes safely\n",
+		       secure_vmid, ret, alloc_size);
+		return;
+	}
+
+	free_pages_exact(pages, alloc_size);
+}
+
+static void qcom_smmu_sec_free_worker(struct work_struct *work)
+{
+	struct qcom_smmu_sec_free_work *fw =
+		container_of(work, struct qcom_smmu_sec_free_work, work);
+
+	qcom_smmu_sec_pgtable_unassign_and_free(fw->pages, fw->alloc_size,
+						fw->secure_vmid);
+	kfree(fw);
+}
+
+static void *qcom_smmu_sec_pgtable_alloc(void *cookie, size_t size, gfp_t gfp)
+{
+	struct arm_smmu_domain *smmu_domain = cookie;
+	struct sg_table sgt;
+	size_t alloc_size = PAGE_ALIGN(size);
+	u32 src_vmid = VMID_HLOS;
+	int dest_vmids[2] = { VMID_HLOS, smmu_domain->secure_vmid };
+	int dest_perms[2] = { PERM_READ | PERM_WRITE, PERM_READ };
+	void *pages;
+	int ret;
+
+	if (!gfpflags_allow_blocking(gfp)) {
+		pr_warn_ratelimited("arm-smmu-qcom: cannot hyp-assign secure pt in atomic context (vmid=%d)\n",
+				    smmu_domain->secure_vmid);
+		return NULL;
+	}
+
+	pages = alloc_pages_exact(alloc_size, gfp | __GFP_ZERO);
+	if (!pages)
+		return NULL;
+
+	ret = sg_alloc_table(&sgt, 1, GFP_KERNEL);
+	if (ret) {
+		free_pages_exact(pages, alloc_size);
+		return NULL;
+	}
+
+	sg_set_page(sgt.sgl, virt_to_page(pages), alloc_size, 0);
+	ret = hyp_assign_table(&sgt, &src_vmid, 1, dest_vmids, dest_perms, 2);
+	sg_free_table(&sgt);
+
+	if (ret) {
+		pr_err("arm-smmu-qcom: failed to assign secure pt (vmid=%d, ret=%d)\n",
+		       smmu_domain->secure_vmid, ret);
+		if (ret != -EADDRNOTAVAIL)
+			free_pages_exact(pages, alloc_size);
+		return NULL;
+	}
+
+	return pages;
+}
+
+static void qcom_smmu_sec_pgtable_free(void *cookie, void *pages, size_t size)
+{
+	struct arm_smmu_domain *smmu_domain = cookie;
+	size_t alloc_size = PAGE_ALIGN(size);
+
+	if (in_atomic() || irqs_disabled()) {
+		struct qcom_smmu_sec_free_work *fw;
+
+		fw = kmalloc(sizeof(*fw), GFP_ATOMIC);
+		if (!fw) {
+			pr_err("arm-smmu-qcom: OOM deferring secure pt free; leaking %zu bytes safely\n",
+			       alloc_size);
+			return;
+		}
+		INIT_WORK(&fw->work, qcom_smmu_sec_free_worker);
+		fw->pages = pages;
+		fw->alloc_size = alloc_size;
+		fw->secure_vmid = smmu_domain->secure_vmid;
+		schedule_work(&fw->work);
+		return;
+	}
+
+	qcom_smmu_sec_pgtable_unassign_and_free(pages, alloc_size,
+						smmu_domain->secure_vmid);
+}
+#endif
+
 static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 		struct io_pgtable_cfg *pgtbl_cfg, struct device *dev)
 {
@@ -424,13 +544,27 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 	struct qcom_smmu *qsmmu = to_qcom_smmu(smmu);
 	const struct of_device_id *client_match;
 	int cbndx = smmu_domain->cfg.cbndx;
+	u32 secure_vmid;
 
 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
+	smmu_domain->secure_vmid = VMID_INVAL;
 
 	client_match = qsmmu->data->client_match;
 
 	if (client_match)
 		qcom_smmu_set_actlr_dev(dev, smmu, cbndx, client_match);
+
+#if IS_ENABLED(CONFIG_QCOM_SECURE_BUFFER)
+	if (dev && dev->of_node &&
+	    !of_property_read_u32(dev->of_node, "qcom,iommu-vmid", &secure_vmid)) {
+		smmu_domain->secure_vmid = secure_vmid;
+		pgtbl_cfg->alloc = qcom_smmu_sec_pgtable_alloc;
+		pgtbl_cfg->free = qcom_smmu_sec_pgtable_free;
+		dev_info(dev, "arm-smmu-qcom: secure context bank %d enabled for %s (vmid=%#x)\n",
+			 cbndx, msm_secure_vmid_to_string(secure_vmid),
+			 secure_vmid);
+	}
+#endif
 
 	return 0;
 }
