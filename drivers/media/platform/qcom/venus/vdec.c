@@ -1497,6 +1497,11 @@ static void vdec_buf_done(struct venus_inst *inst, unsigned int buf_type,
 		vb->timestamp = 0;
 	}
 
+	if (inst->secure)
+		dev_info_ratelimited(inst->core->dev,
+				     "venus-sec: buf_done type=%#x tag=%u bytes=%u flags=%#x hfi_flags=%#x\n",
+				     buf_type, tag, bytesused, flags, hfi_flags);
+
 	v4l2_m2m_buf_done(vbuf, state);
 }
 
@@ -1601,6 +1606,10 @@ static void vdec_event_notify(struct venus_inst *inst, u32 event,
 	struct device *dev = core->dev_dec;
 
 	vdec_pm_touch(inst);
+
+	if (inst->secure)
+		dev_info(dev, "venus-sec: event_notify event=%u type=%u\n",
+			 event, data ? data->event_type : 0);
 
 	switch (event) {
 	case EVT_SESSION_ERROR:

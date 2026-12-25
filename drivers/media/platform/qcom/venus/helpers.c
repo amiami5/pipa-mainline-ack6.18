@@ -353,6 +353,8 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 					 bufreq.type, bufreq.size, ret);
 				goto fail;
 			}
+			dev_info(dev, "venus-sec: intbuf type=%#x size=%u da=%pad\n",
+				 bufreq.type, bufreq.size, &buf->da);
 		} else {
 			buf->va = dma_alloc_attrs(dev, buf->size, &buf->da,
 						  GFP_KERNEL, buf->attrs);
@@ -502,8 +504,11 @@ int venus_helper_intbufs_realloc(struct venus_inst *inst)
 
 		ret = hfi_session_unset_buffers(inst, &bd);
 
-		dma_free_attrs(inst->core->dev, buf->size, buf->va, buf->da,
-			       buf->attrs);
+		if (buf->dmabuf)
+			venus_free_secure_intbuf(buf);
+		else
+			dma_free_attrs(inst->core->dev, buf->size, buf->va, buf->da,
+				       buf->attrs);
 
 		list_del_init(&buf->list);
 		kfree(buf);
@@ -638,6 +643,13 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 		fdata.filled_len = 0;
 		fdata.offset = 0;
 	}
+
+	if (inst->secure)
+		dev_info_ratelimited(inst->core->dev,
+				     "venus-sec: process_buf type=%#x da=%#x filled=%u alloc=%u off=%u flags=%#x tag=%u\n",
+				     fdata.buffer_type, fdata.device_addr,
+				     fdata.filled_len, fdata.alloc_len,
+				     fdata.offset, fdata.flags, fdata.clnt_data);
 
 	return hfi_session_process_buf(inst, &fdata);
 }
