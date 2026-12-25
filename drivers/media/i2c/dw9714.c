@@ -287,8 +287,10 @@ static int __maybe_unused dw9714_vcm_suspend(struct device *dev)
 	     val >= 0; val -= DW9714_CTRL_STEPS) {
 		ret = dw9714_i2c_write(client,
 				       DW9714_VAL(val, DW9714_DEFAULT_S));
-		if (ret)
+		if (ret) {
 			dev_err_once(dev, "%s I2C failure: %d", __func__, ret);
+			break;
+		}
 		usleep_range(DW9714_CTRL_DELAY_US, DW9714_CTRL_DELAY_US + 10);
 	}
 
@@ -326,13 +328,39 @@ static int __maybe_unused dw9714_vcm_resume(struct device *dev)
 	     val += DW9714_CTRL_STEPS) {
 		ret = dw9714_i2c_write(client,
 				       DW9714_VAL(val, DW9714_DEFAULT_S));
-		if (ret)
+		if (ret) {
 			dev_err_ratelimited(dev, "%s I2C failure: %d",
 					    __func__, ret);
+			break;
+		}
 		usleep_range(DW9714_CTRL_DELAY_US, DW9714_CTRL_DELAY_US + 10);
 	}
 
 	return 0;
+}
+
+static int __maybe_unused dw9714_sys_suspend(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+	struct dw9714_device *dw9714_dev = sd_to_dw9714_vcm(sd);
+
+	if (pm_runtime_suspended(&client->dev))
+		return 0;
+
+	return dw9714_power_down(dw9714_dev);
+}
+
+static int __maybe_unused dw9714_sys_resume(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+	struct dw9714_device *dw9714_dev = sd_to_dw9714_vcm(sd);
+
+	if (pm_runtime_suspended(&client->dev))
+		return 0;
+
+	return dw9714_power_up(dw9714_dev);
 }
 
 static const struct i2c_device_id dw9714_id_table[] = {
@@ -348,7 +376,7 @@ static const struct of_device_id dw9714_of_table[] = {
 MODULE_DEVICE_TABLE(of, dw9714_of_table);
 
 static const struct dev_pm_ops dw9714_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(dw9714_vcm_suspend, dw9714_vcm_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(dw9714_sys_suspend, dw9714_sys_resume)
 	SET_RUNTIME_PM_OPS(dw9714_vcm_suspend, dw9714_vcm_resume, NULL)
 };
 
