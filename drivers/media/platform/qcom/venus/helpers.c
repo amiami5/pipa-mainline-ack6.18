@@ -345,16 +345,31 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 		buf->attrs = DMA_ATTR_WRITE_COMBINE |
 			     DMA_ATTR_NO_KERNEL_MAPPING;
 		if (inst->secure) {
-			ret = venus_alloc_secure_intbuf(core->sec_non_pixel_dev,
-							"qcom,secure-non-pixel",
+			enum hfi_version ver = core->res->hfi_version;
+			struct device *sec_dev;
+			const char *heap_name;
+
+			if (type == HFI_BUFFER_INTERNAL_SCRATCH(ver) ||
+			    type == HFI_BUFFER_INTERNAL_PERSIST) {
+				sec_dev = core->sec_bitstream_dev;
+				heap_name = "qcom,secure-bitstream";
+			} else if (type == HFI_BUFFER_INTERNAL_SCRATCH_2(ver)) {
+				sec_dev = core->sec_pixel_dev;
+				heap_name = "qcom,secure-pixel";
+			} else {
+				sec_dev = core->sec_non_pixel_dev;
+				heap_name = "qcom,secure-non-pixel";
+			}
+
+			ret = venus_alloc_secure_intbuf(sec_dev, heap_name,
 							buf->size, buf);
 			if (ret) {
-				dev_warn(dev, "intbufs_set_buffer: secure alloc failed (type=%#x size=%u ret=%d)\n",
-					 bufreq.type, bufreq.size, ret);
+				dev_warn(dev, "intbufs_set_buffer: secure alloc failed (type=%#x heap=%s size=%u ret=%d)\n",
+					 bufreq.type, heap_name, bufreq.size, ret);
 				goto fail;
 			}
-			dev_info(dev, "venus-sec: intbuf type=%#x size=%u da=%pad\n",
-				 bufreq.type, bufreq.size, &buf->da);
+			dev_info(dev, "venus-sec: intbuf type=%#x heap=%s size=%u da=%pad\n",
+				 bufreq.type, heap_name, bufreq.size, &buf->da);
 		} else {
 			buf->va = dma_alloc_attrs(dev, buf->size, &buf->da,
 						  GFP_KERNEL, buf->attrs);
