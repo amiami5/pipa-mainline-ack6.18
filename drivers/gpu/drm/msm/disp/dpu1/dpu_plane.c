@@ -746,19 +746,8 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
 	    ((drm_rect_width(&new_plane_state->src) >> 16 !=
 	      drm_rect_width(&new_plane_state->dst)) ||
 	     (drm_rect_height(&new_plane_state->src) >> 16 !=
-	      drm_rect_height(&new_plane_state->dst)))) {
-		dev_warn_ratelimited(pdpu->base.dev->dev,
-				     "dpu-sec: ERANGE plane=%u sspp=%d scaler_len=%u src=%ux%u dst=%ux%u fmt=%p4cc sec=%d\n",
-				     pdpu->base.base.id, pipe->sspp->idx,
-				     sblk->scaler_blk.len,
-				     drm_rect_width(&new_plane_state->src) >> 16,
-				     drm_rect_height(&new_plane_state->src) >> 16,
-				     drm_rect_width(&new_plane_state->dst),
-				     drm_rect_height(&new_plane_state->dst),
-				     &new_plane_state->fb->format->format,
-				     msm_framebuffer_is_secure(new_plane_state->fb));
+	      drm_rect_height(&new_plane_state->dst))))
 		return -ERANGE;
-	}
 
 	fmt = msm_framebuffer_format(new_plane_state->fb);
 
@@ -774,18 +763,16 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
 
 	if (MSM_FORMAT_IS_YUV(fmt) &&
 	    !pipe->sspp->cap->sblk->csc_blk.len) {
-		dev_warn_ratelimited(pdpu->base.dev->dev,
-				     "dpu-sec: pipe_check no csc sspp=%d fmt=%p4cc\n",
-				     pipe->sspp->idx, &fmt->pixel_format);
+		DPU_DEBUG_PLANE(pdpu,
+				"plane doesn't have csc for yuv\n");
 		return -EINVAL;
 	}
 
 	/* check src bounds */
 	if (drm_rect_width(&pipe_cfg->src_rect) < min_src_size ||
 	    drm_rect_height(&pipe_cfg->src_rect) < min_src_size) {
-		dev_warn_ratelimited(pdpu->base.dev->dev,
-				     "dpu-sec: pipe_check invalid src " DRM_RECT_FMT "\n",
-				     DRM_RECT_ARG(&pipe_cfg->src_rect));
+		DPU_DEBUG_PLANE(pdpu, "invalid source " DRM_RECT_FMT "\n",
+				DRM_RECT_ARG(&pipe_cfg->src_rect));
 		return -E2BIG;
 	}
 
@@ -795,28 +782,23 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
 	     pipe_cfg->src_rect.y1 & 0x1 ||
 	     drm_rect_width(&pipe_cfg->src_rect) & 0x1 ||
 	     drm_rect_height(&pipe_cfg->src_rect) & 0x1)) {
-		dev_warn_ratelimited(pdpu->base.dev->dev,
-				     "dpu-sec: pipe_check odd yuv src " DRM_RECT_FMT "\n",
-				     DRM_RECT_ARG(&pipe_cfg->src_rect));
+		DPU_DEBUG_PLANE(pdpu, "invalid yuv source " DRM_RECT_FMT "\n",
+				DRM_RECT_ARG(&pipe_cfg->src_rect));
 		return -EINVAL;
 	}
 
 	/* min dst support */
 	if (drm_rect_width(&pipe_cfg->dst_rect) < 0x1 ||
 	    drm_rect_height(&pipe_cfg->dst_rect) < 0x1) {
-		dev_warn_ratelimited(pdpu->base.dev->dev,
-				     "dpu-sec: pipe_check invalid dst " DRM_RECT_FMT "\n",
-				     DRM_RECT_ARG(&pipe_cfg->dst_rect));
+		DPU_DEBUG_PLANE(pdpu, "invalid dest rect " DRM_RECT_FMT "\n",
+				DRM_RECT_ARG(&pipe_cfg->dst_rect));
 		return -EINVAL;
 	}
 
 	if (pipe_cfg->rotation & DRM_MODE_ROTATE_90) {
 		ret = dpu_plane_check_inline_rotation(pdpu, pipe, pipe_cfg->src_rect, fmt);
-		if (ret) {
-			dev_warn_ratelimited(pdpu->base.dev->dev,
-					     "dpu-sec: pipe_check inline_rot ret=%d\n", ret);
+		if (ret)
 			return ret;
-		}
 	}
 
 	/* max clk check */
@@ -853,9 +835,7 @@ static int dpu_plane_atomic_check_nosspp(struct drm_plane *plane,
 						  max_scale,
 						  true, true);
 	if (ret) {
-		dev_warn_ratelimited(pdpu->base.dev->dev,
-				     "dpu-sec: helper_check_plane_state fail plane=%u ret=%d\n",
-				     plane->base.id, ret);
+		DPU_DEBUG_PLANE(pdpu, "Check plane state failed (%d)\n", ret);
 		return ret;
 	}
 	if (!new_plane_state->visible)
@@ -1419,17 +1399,9 @@ static void dpu_plane_sspp_update_pipe(struct drm_plane *plane,
 		trace_dpu_plane_set_scanout(pipe, layout);
 		pipe->sspp->ops.setup_sourceaddress(pipe, layout);
 	}
-	if (pipe->sspp->ops.setup_secure) {
-		bool is_sec = msm_framebuffer_is_secure(state->fb);
-
-		pipe->sspp->ops.setup_secure(pipe, is_sec);
-		if (is_sec && layout)
-			dev_dbg(pdpu->base.dev->dev,
-				"dpu-sec: scanout sspp=%d rect=%d addr0=%#x addr1=%#x fmt=%p4cc\n",
-				pipe->sspp->idx, pipe->multirect_index,
-				layout->plane_addr[0], layout->plane_addr[1],
-				&state->fb->format->format);
-	}
+	if (pipe->sspp->ops.setup_secure)
+		pipe->sspp->ops.setup_secure(pipe,
+					     msm_framebuffer_is_secure(state->fb));
 
 	/* override for color fill */
 	if (pdpu->color_fill & DPU_PLANE_COLOR_FILL_FLAG) {

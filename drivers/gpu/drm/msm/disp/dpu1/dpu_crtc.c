@@ -1486,11 +1486,8 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
 	if (dpu_use_virtual_planes &&
 	    (crtc_state->planes_changed || crtc_state->zpos_changed)) {
 		rc = dpu_crtc_reassign_planes(crtc, crtc_state);
-		if (rc < 0) {
-			dev_warn_ratelimited(crtc->dev->dev,
-					     "dpu-sec: reassign_planes fail rc=%d\n", rc);
+		if (rc < 0)
 			return rc;
-		}
 	}
 
 	if (!crtc_state->enable || !drm_atomic_crtc_effectively_active(crtc_state)) {

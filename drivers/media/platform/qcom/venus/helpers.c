@@ -368,8 +368,8 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 					 bufreq.type, heap_name, bufreq.size, ret);
 				goto fail;
 			}
-			dev_info(dev, "venus-sec: intbuf type=%#x heap=%s size=%u da=%pad\n",
-				 bufreq.type, heap_name, bufreq.size, &buf->da);
+			dev_dbg(dev, "venus-sec: intbuf type=%#x heap=%s size=%u da=%pad\n",
+				bufreq.type, heap_name, bufreq.size, &buf->da);
 		} else {
 			buf->va = dma_alloc_attrs(dev, buf->size, &buf->da,
 						  GFP_KERNEL, buf->attrs);
@@ -1612,16 +1612,9 @@ int venus_helper_vb2_buf_prepare(struct vb2_buffer *vb)
 	unsigned int out_buf_size = venus_helper_get_opb_size(inst);
 	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
 	struct venus_buffer *buf = to_venus_buffer(vbuf);
-	dma_addr_t da;
 
 	buf->size = vb2_plane_size(vb, 0);
-	da = vb2_dma_contig_plane_dma_addr(vb, 0);
-	if (inst->secure && buf->dma_addr && buf->dma_addr != da)
-		dev_info_ratelimited(inst->core->dev,
-				     "venus-sec: dmabuf da updated type=%u idx=%u %pad -> %pad off=%u\n",
-				     vb->type, vb->index, &buf->dma_addr, &da,
-				     vb->planes[0].data_offset);
-	buf->dma_addr = da;
+	buf->dma_addr = vb2_dma_contig_plane_dma_addr(vb, 0);
 
 	if (V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type)) {
 		if (vbuf->field == V4L2_FIELD_ANY)

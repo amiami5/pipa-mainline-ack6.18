@@ -1608,8 +1608,8 @@ static void vdec_event_notify(struct venus_inst *inst, u32 event,
 	vdec_pm_touch(inst);
 
 	if (inst->secure)
-		dev_info(dev, "venus-sec: event_notify event=%u type=%u\n",
-			 event, data ? data->event_type : 0);
+		dev_dbg(dev, "venus-sec: event_notify event=%u type=%u\n",
+			event, data ? data->event_type : 0);
 
 	switch (event) {
 	case EVT_SESSION_ERROR:

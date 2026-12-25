@@ -1098,9 +1098,9 @@ static int core_power_v4(struct venus_core *core, int on)
 
 				writel(res->reg_tbl[i].value,
 				       core->base + res->reg_tbl[i].reg);
-				dev_info(dev, "venus-sec: reg %#x: %#x -> %#x\n",
-					 res->reg_tbl[i].reg, old_val,
-					 res->reg_tbl[i].value);
+				dev_dbg(dev, "venus-sec: reg %#x: %#x -> %#x\n",
+					res->reg_tbl[i].reg, old_val,
+					res->reg_tbl[i].value);
 			}
 		}
 	} else {
