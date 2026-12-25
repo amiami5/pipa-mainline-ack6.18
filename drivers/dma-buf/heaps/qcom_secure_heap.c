@@ -76,6 +76,11 @@ static struct qcom_secure_heap qcom_secure_heaps[] = {
 		.vmid = VMID_CP_SEC_DISPLAY,
 		.perm = PERM_READ,
 	},
+	{
+		.name = "qcom,secure-app",
+		.vmid = VMID_CP_APP,
+		.perm = PERM_READ | PERM_WRITE,
+	},
 };
 
 static int dup_sg_table(struct sg_table *from, struct sg_table *to)

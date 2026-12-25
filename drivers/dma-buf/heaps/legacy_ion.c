@@ -23,17 +23,27 @@
 
 #define PIPA_ION_FLAG_CACHED		BIT(0)
 #define PIPA_ION_FLAG_POOL_FORCE_ALLOC	BIT(16)
+#define PIPA_ION_FLAG_CP_TOUCH		BIT(17)
 #define PIPA_ION_FLAG_CP_BITSTREAM	BIT(18)
 #define PIPA_ION_FLAG_CP_PIXEL		BIT(19)
 #define PIPA_ION_FLAG_CP_NON_PIXEL	BIT(20)
+#define PIPA_ION_FLAG_CP_CAMERA		BIT(21)
+#define PIPA_ION_FLAG_CP_HLOS		BIT(22)
 #define PIPA_ION_FLAG_CP_SEC_DISPLAY	BIT(25)
+#define PIPA_ION_FLAG_CP_APP		BIT(26)
+#define PIPA_ION_FLAG_CP_CAMERA_PREVIEW	BIT(27)
 #define PIPA_ION_FLAG_ALLOW_NON_CONTIG	BIT(28)
 #define PIPA_ION_FLAG_SECURE		BIT(31)
 
-#define PIPA_ION_SECURE_CP_MASK (PIPA_ION_FLAG_CP_BITSTREAM | \
+#define PIPA_ION_SECURE_CP_MASK (PIPA_ION_FLAG_CP_TOUCH | \
+				 PIPA_ION_FLAG_CP_BITSTREAM | \
 				 PIPA_ION_FLAG_CP_PIXEL | \
 				 PIPA_ION_FLAG_CP_NON_PIXEL | \
-				 PIPA_ION_FLAG_CP_SEC_DISPLAY)
+				 PIPA_ION_FLAG_CP_CAMERA | \
+				 PIPA_ION_FLAG_CP_HLOS | \
+				 PIPA_ION_FLAG_CP_SEC_DISPLAY | \
+				 PIPA_ION_FLAG_CP_APP | \
+				 PIPA_ION_FLAG_CP_CAMERA_PREVIEW)
 
 #define PIPA_ION_SECURE_FLAGS_MASK (PIPA_ION_FLAG_CACHED | \
 				    PIPA_ION_FLAG_POOL_FORCE_ALLOC | \
@@ -76,6 +86,8 @@ static const char *pipa_ion_select_secure_heap(u32 id, u32 flags)
 		return "qcom,secure-pixel";
 	if (flags & PIPA_ION_FLAG_CP_NON_PIXEL)
 		return "qcom,secure-non-pixel";
+	if (flags & PIPA_ION_FLAG_CP_APP)
+		return "qcom,secure-app";
 	if ((flags & PIPA_ION_FLAG_CP_SEC_DISPLAY) ||
 	    id == PIPA_ION_HEAP_SECURE_DISPLAY)
 		return "qcom,secure-display";
@@ -94,19 +106,28 @@ static long pipa_ion_alloc(void __user *argp)
 		return -EFAULT;
 	if (!data.len || data.len > SIZE_MAX - PAGE_SIZE + 1 || data.unused)
 		return -EINVAL;
-	if (data.heap_id_mask & ~PIPA_ION_KNOWN_HEAPS_MASK)
+	if (data.heap_id_mask & ~PIPA_ION_KNOWN_HEAPS_MASK) {
+		pr_info_ratelimited("pipa-ion: reject unknown heap mask=%#x flags=%#x len=%llu comm=%s\n",
+			data.heap_id_mask, data.flags, data.len, current->comm);
 		return -EINVAL;
+	}
 
 	is_secure = IS_ENABLED(CONFIG_DMABUF_HEAPS_QCOM_SECURE) &&
 		    ((data.heap_id_mask & PIPA_ION_SECURE_HEAPS_MASK) ||
 		     (data.flags & (PIPA_ION_FLAG_SECURE | PIPA_ION_SECURE_CP_MASK)));
 
 	if (is_secure) {
-		if (data.flags & ~PIPA_ION_SECURE_FLAGS_MASK)
+		if (data.flags & ~PIPA_ION_SECURE_FLAGS_MASK) {
+			pr_info_ratelimited("pipa-ion: reject secure flags=%#x mask=%#x len=%llu comm=%s\n",
+				data.flags, data.heap_id_mask, data.len, current->comm);
 			return -EINVAL;
+		}
 	} else {
-		if (data.flags & ~PIPA_ION_FLAG_CACHED)
+		if (data.flags & ~PIPA_ION_FLAG_CACHED) {
+			pr_info_ratelimited("pipa-ion: reject flags=%#x mask=%#x len=%llu comm=%s\n",
+				data.flags, data.heap_id_mask, data.len, current->comm);
 			return -EINVAL;
+		}
 	}
 
 	for (i = 0; i < ARRAY_SIZE(pipa_ion_heaps); i++) {
