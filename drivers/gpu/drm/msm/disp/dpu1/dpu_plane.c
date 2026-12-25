@@ -746,8 +746,19 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
 	    ((drm_rect_width(&new_plane_state->src) >> 16 !=
 	      drm_rect_width(&new_plane_state->dst)) ||
 	     (drm_rect_height(&new_plane_state->src) >> 16 !=
-	      drm_rect_height(&new_plane_state->dst))))
+	      drm_rect_height(&new_plane_state->dst)))) {
+		dev_warn_ratelimited(pdpu->base.dev->dev,
+				     "dpu-sec: ERANGE plane=%u sspp=%d scaler_len=%u src=%ux%u dst=%ux%u fmt=%p4cc sec=%d\n",
+				     pdpu->base.base.id, pipe->sspp->idx,
+				     sblk->scaler_blk.len,
+				     drm_rect_width(&new_plane_state->src) >> 16,
+				     drm_rect_height(&new_plane_state->src) >> 16,
+				     drm_rect_width(&new_plane_state->dst),
+				     drm_rect_height(&new_plane_state->dst),
+				     &new_plane_state->fb->format->format,
+				     msm_framebuffer_is_secure(new_plane_state->fb));
 		return -ERANGE;
+	}
 
 	fmt = msm_framebuffer_format(new_plane_state->fb);
 
@@ -1379,9 +1390,17 @@ static void dpu_plane_sspp_update_pipe(struct drm_plane *plane,
 		trace_dpu_plane_set_scanout(pipe, layout);
 		pipe->sspp->ops.setup_sourceaddress(pipe, layout);
 	}
-	if (pipe->sspp->ops.setup_secure)
-		pipe->sspp->ops.setup_secure(pipe,
-					     msm_framebuffer_is_secure(state->fb));
+	if (pipe->sspp->ops.setup_secure) {
+		bool is_sec = msm_framebuffer_is_secure(state->fb);
+
+		pipe->sspp->ops.setup_secure(pipe, is_sec);
+		if (is_sec && layout)
+			dev_info_ratelimited(pdpu->base.dev->dev,
+					     "dpu-sec: scanout sspp=%d rect=%d addr0=%#x addr1=%#x fmt=%p4cc\n",
+					     pipe->sspp->idx, pipe->multirect_index,
+					     layout->plane_addr[0], layout->plane_addr[1],
+					     &state->fb->format->format);
+	}
 
 	/* override for color fill */
 	if (pdpu->color_fill & DPU_PLANE_COLOR_FILL_FLAG) {

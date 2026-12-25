@@ -175,8 +175,8 @@ static int qce_map_one_fd(struct qce_file_ctx *fctx, int fd,
 	mutex_unlock(&fctx->lock);
 
 	*out_vaddr = iova + offset;
-	pr_info_ratelimited("pipa-qce: mapped fd=%d secure=%d size=%u offset=%u iova=%#llx\n",
-			    fd, is_secure, size, offset, *out_vaddr);
+	pr_debug("pipa-qce: mapped fd=%d secure=%d size=%u offset=%u iova=%#llx\n",
+		 fd, is_secure, size, offset, *out_vaddr);
 	return 0;
 
 err_unmap:

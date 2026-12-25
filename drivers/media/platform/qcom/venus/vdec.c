@@ -1498,9 +1498,9 @@ static void vdec_buf_done(struct venus_inst *inst, unsigned int buf_type,
 	}
 
 	if (inst->secure)
-		dev_info_ratelimited(inst->core->dev,
-				     "venus-sec: buf_done type=%#x tag=%u bytes=%u flags=%#x hfi_flags=%#x\n",
-				     buf_type, tag, bytesused, flags, hfi_flags);
+		dev_dbg(inst->core->dev,
+			"venus-sec: buf_done type=%#x tag=%u bytes=%u flags=%#x hfi_flags=%#x\n",
+			buf_type, tag, bytesused, flags, hfi_flags);
 
 	v4l2_m2m_buf_done(vbuf, state);
 }

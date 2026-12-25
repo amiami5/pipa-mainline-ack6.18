@@ -660,11 +660,11 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 	}
 
 	if (inst->secure)
-		dev_info_ratelimited(inst->core->dev,
-				     "venus-sec: process_buf type=%#x da=%#x filled=%u alloc=%u off=%u flags=%#x tag=%u\n",
-				     fdata.buffer_type, fdata.device_addr,
-				     fdata.filled_len, fdata.alloc_len,
-				     fdata.offset, fdata.flags, fdata.clnt_data);
+		dev_dbg(inst->core->dev,
+			"venus-sec: process_buf type=%#x da=%#x filled=%u alloc=%u off=%u flags=%#x tag=%u\n",
+			fdata.buffer_type, fdata.device_addr,
+			fdata.filled_len, fdata.alloc_len,
+			fdata.offset, fdata.flags, fdata.clnt_data);
 
 	return hfi_session_process_buf(inst, &fdata);
 }
