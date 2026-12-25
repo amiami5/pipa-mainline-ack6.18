@@ -161,7 +161,7 @@
 		dvdd-supply = <&vreg_l3c_camera>;
 		lens-focus = <&camera_wide_vcm>;
 
-		rotation = <90>;
+		rotation = <270>;
 		orientation = <1>; /* rear */
 
 		port {
