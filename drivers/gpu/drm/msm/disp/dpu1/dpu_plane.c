@@ -871,6 +871,17 @@ static int dpu_plane_atomic_check_nosspp(struct drm_plane *plane,
 	/* state->src is 16.16, src_rect is not */
 	drm_rect_fp_to_int(&pipe_cfg->src_rect, &new_plane_state->src);
 
+	if (MSM_FORMAT_IS_YUV(msm_framebuffer_format(new_plane_state->fb))) {
+		pipe_cfg->src_rect.x1 &= ~1;
+		pipe_cfg->src_rect.y1 &= ~1;
+		pipe_cfg->src_rect.x2 &= ~1;
+		pipe_cfg->src_rect.y2 &= ~1;
+		if (drm_rect_width(&pipe_cfg->src_rect) < 2)
+			pipe_cfg->src_rect.x2 = pipe_cfg->src_rect.x1 + 2;
+		if (drm_rect_height(&pipe_cfg->src_rect) < 2)
+			pipe_cfg->src_rect.y2 = pipe_cfg->src_rect.y1 + 2;
+	}
+
 	pipe_cfg->dst_rect = new_plane_state->dst;
 
 	fb_rect.x2 = new_plane_state->fb->width;
@@ -1413,11 +1424,11 @@ static void dpu_plane_sspp_update_pipe(struct drm_plane *plane,
 
 		pipe->sspp->ops.setup_secure(pipe, is_sec);
 		if (is_sec && layout)
-			dev_info_ratelimited(pdpu->base.dev->dev,
-					     "dpu-sec: scanout sspp=%d rect=%d addr0=%#x addr1=%#x fmt=%p4cc\n",
-					     pipe->sspp->idx, pipe->multirect_index,
-					     layout->plane_addr[0], layout->plane_addr[1],
-					     &state->fb->format->format);
+			dev_dbg(pdpu->base.dev->dev,
+				"dpu-sec: scanout sspp=%d rect=%d addr0=%#x addr1=%#x fmt=%p4cc\n",
+				pipe->sspp->idx, pipe->multirect_index,
+				layout->plane_addr[0], layout->plane_addr[1],
+				&state->fb->format->format);
 	}
 
 	/* override for color fill */
