@@ -1130,6 +1130,14 @@
 					remote-endpoint = <&usb_1_dwc3_hs_out>;
 				};
 			};
+
+			port@1 {
+				reg = <1>;
+
+				pm8150b_ss_in: endpoint {
+					remote-endpoint = <&usb_1_qmpphy_out>;
+				};
+			};
 		};
 	};
 };
@@ -1160,6 +1168,10 @@
 	status = "okay";
 	vdda-phy-supply = <&vreg_l9a_1p2>;
 	vdda-pll-supply = <&vreg_l18a_0p9>;
+};
+
+&usb_1_qmpphy_out {
+	remote-endpoint = <&pm8150b_ss_in>;
 };
 
 &ufs_mem_hc {
