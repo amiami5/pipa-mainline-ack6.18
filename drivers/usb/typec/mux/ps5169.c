@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
 #include <linux/usb/typec_dp.h>
 #include <linux/usb/typec_mux.h>
 
@@ -38,6 +39,9 @@ struct ps5169 {
 	struct device *dev;
 	struct regmap *regmap;
 	struct gpio_desc *enable_gpio;
+	struct regulator *vdd33_supply;
+	struct regulator *vdd18_supply;
+	bool present;
 
 	struct typec_switch_dev *sw;
 	struct typec_mux_dev *mux;
@@ -141,6 +145,9 @@ static int ps5169_apply_state(struct ps5169 *ps)
 	u8 aux = 0x02;
 	u8 hpd = 0x00;
 	int ret;
+
+	if (!ps->present)
+		return 0;
 
 	if (ps->orientation == TYPEC_ORIENTATION_NONE ||
 	    ps->mode == TYPEC_STATE_SAFE) {
@@ -249,18 +256,47 @@ static int ps5169_probe(struct i2c_client *client)
 		return dev_err_probe(dev, PTR_ERR(ps->regmap),
 				     "failed to init regmap\n");
 
+	ps->vdd33_supply = devm_regulator_get_optional(dev, "vdd33");
+	if (IS_ERR(ps->vdd33_supply))
+		return dev_err_probe(dev, PTR_ERR(ps->vdd33_supply),
+				     "failed to get vdd33 supply\n");
+
+	ps->vdd18_supply = devm_regulator_get_optional(dev, "vdd18");
+	if (IS_ERR(ps->vdd18_supply))
+		return dev_err_probe(dev, PTR_ERR(ps->vdd18_supply),
+				     "failed to get vdd18 supply\n");
+
+	if (ps->vdd33_supply) {
+		ret = regulator_enable(ps->vdd33_supply);
+		if (ret)
+			return dev_err_probe(dev, ret, "failed to enable vdd33\n");
+	}
+
+	if (ps->vdd18_supply) {
+		ret = regulator_enable(ps->vdd18_supply);
+		if (ret) {
+			if (ps->vdd33_supply)
+				regulator_disable(ps->vdd33_supply);
+			return dev_err_probe(dev, ret, "failed to enable vdd18\n");
+		}
+	}
+
 	ps->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_HIGH);
-	if (IS_ERR(ps->enable_gpio))
-		return dev_err_probe(dev, PTR_ERR(ps->enable_gpio),
-				     "failed to get enable gpio\n");
+	if (IS_ERR(ps->enable_gpio)) {
+		ret = dev_err_probe(dev, PTR_ERR(ps->enable_gpio),
+				    "failed to get enable gpio\n");
+		goto err_disable_regs;
+	}
 
 	if (ps->enable_gpio)
 		msleep(50);
 
 	ps->typec_switch = fwnode_typec_switch_get(dev->fwnode);
-	if (IS_ERR(ps->typec_switch))
-		return dev_err_probe(dev, PTR_ERR(ps->typec_switch),
-				     "failed to acquire orientation-switch\n");
+	if (IS_ERR(ps->typec_switch)) {
+		ret = dev_err_probe(dev, PTR_ERR(ps->typec_switch),
+				    "failed to acquire orientation-switch\n");
+		goto err_disable_regs;
+	}
 
 	ps->typec_mux = fwnode_typec_mux_get(dev->fwnode);
 	if (IS_ERR(ps->typec_mux)) {
@@ -270,8 +306,12 @@ static int ps5169_probe(struct i2c_client *client)
 	}
 
 	ret = ps5169_init_chip(ps);
-	if (ret)
-		goto err_mux_put;
+	if (ret) {
+		dev_warn(dev, "PS5169 init failed (%d); continuing in pass-through mode\n", ret);
+		ps->present = false;
+	} else {
+		ps->present = true;
+	}
 
 	ret = drm_aux_bridge_register(dev);
 	if (ret)
@@ -305,6 +345,11 @@ err_mux_put:
 	typec_mux_put(ps->typec_mux);
 err_switch_put:
 	typec_switch_put(ps->typec_switch);
+err_disable_regs:
+	if (ps->vdd18_supply)
+		regulator_disable(ps->vdd18_supply);
+	if (ps->vdd33_supply)
+		regulator_disable(ps->vdd33_supply);
 
 	return ret;
 }
@@ -317,6 +362,10 @@ static void ps5169_remove(struct i2c_client *client)
 	typec_switch_unregister(ps->sw);
 	typec_mux_put(ps->typec_mux);
 	typec_switch_put(ps->typec_switch);
+	if (ps->vdd18_supply)
+		regulator_disable(ps->vdd18_supply);
+	if (ps->vdd33_supply)
+		regulator_disable(ps->vdd33_supply);
 }
 
 static const struct i2c_device_id ps5169_id[] = {

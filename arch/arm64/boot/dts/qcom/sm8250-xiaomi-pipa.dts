@@ -570,7 +570,14 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		/* L2-4 are unused. */
+		/* L2-3 are unused. */
+
+		vreg_l4c_1p8: ldo4 {
+			regulator-name = "vreg_l4c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1980000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
 
 		vreg_l5c_1p8: ldo5 {
 			regulator-name = "vreg_l5c_1p8";
@@ -949,6 +956,8 @@
 	redriver@28 {
 		compatible = "parade,ps5169";
 		reg = <0x28>;
+		vdd33-supply = <&vreg_l10c_3p3>;
+		vdd18-supply = <&vreg_l4c_1p8>;
 		enable-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
 		orientation-switch;
 		mode-switch;
