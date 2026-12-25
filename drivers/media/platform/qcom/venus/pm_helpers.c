@@ -1030,6 +1030,9 @@ static int core_power_v4(struct venus_core *core, int on)
 	struct device *dev = core->dev;
 	struct device *pmctrl = core->pmdomains ?
 			core->pmdomains->pd_devs[0] : NULL;
+	struct device *vcodec_pd = (IS_IRIS2(core) && core->pmdomains &&
+			core->pmdomains->num_pds > 1) ?
+			core->pmdomains->pd_devs[1] : NULL;
 	int ret = 0;
 
 	if (on == POWER_ON) {
@@ -1048,12 +1051,38 @@ static int core_power_v4(struct venus_core *core, int on)
 		}
 
 		ret = core_clks_enable(core);
-		if (ret < 0 && pmctrl)
-			pm_runtime_put_sync(pmctrl);
+		if (ret < 0) {
+			if (pmctrl)
+				pm_runtime_put_sync(pmctrl);
+			return ret;
+		}
+
+		if (vcodec_pd) {
+			ret = pm_runtime_resume_and_get(vcodec_pd);
+			if (ret < 0) {
+				core_clks_disable(core);
+				if (pmctrl)
+					pm_runtime_put_sync(pmctrl);
+				return ret;
+			}
+			ret = vcodec_clks_enable(core, core->vcodec0_clks);
+			if (ret < 0) {
+				pm_runtime_put_sync(vcodec_pd);
+				core_clks_disable(core);
+				if (pmctrl)
+					pm_runtime_put_sync(pmctrl);
+				return ret;
+			}
+		}
 	} else {
 		/* Drop the performance state vote */
 		if (core->opp_pmdomain)
 			dev_pm_opp_set_rate(dev, 0);
+
+		if (vcodec_pd) {
+			vcodec_clks_disable(core, core->vcodec0_clks);
+			pm_runtime_put_sync(vcodec_pd);
+		}
 
 		core_clks_disable(core);
 
