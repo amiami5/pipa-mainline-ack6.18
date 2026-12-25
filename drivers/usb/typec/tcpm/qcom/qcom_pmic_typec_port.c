@@ -178,6 +178,7 @@ struct pmic_typec_port {
 
 	int				cc;
 	bool				debouncing_cc;
+	bool				cc_change_pending;
 	struct delayed_work		cc_debounce_dwork;
 
 	spinlock_t			lock;	/* Register atomicity */
@@ -223,13 +224,21 @@ static void qcom_pmic_typec_port_cc_debounce(struct work_struct *work)
 {
 	struct pmic_typec_port *pmic_typec_port =
 		container_of(work, struct pmic_typec_port, cc_debounce_dwork.work);
+	struct tcpm_port *tcpm_port;
+	bool notify_cc;
 	unsigned long flags;
 
 	spin_lock_irqsave(&pmic_typec_port->lock, flags);
 	pmic_typec_port->debouncing_cc = false;
+	notify_cc = pmic_typec_port->cc_change_pending;
+	pmic_typec_port->cc_change_pending = false;
+	tcpm_port = pmic_typec_port->tcpm_port;
 	spin_unlock_irqrestore(&pmic_typec_port->lock, flags);
 
-	dev_dbg(pmic_typec_port->dev, "Debounce cc complete\n");
+	if (notify_cc && tcpm_port)
+		tcpm_cc_change(tcpm_port);
+
+	dev_dbg(pmic_typec_port->dev, "Debounce cc complete (notify=%d)\n", notify_cc);
 }
 
 static irqreturn_t pmic_typec_port_isr(int irq, void *dev_id)
@@ -253,10 +262,16 @@ static irqreturn_t pmic_typec_port_isr(int irq, void *dev_id)
 	switch (irq_data->virq) {
 	case PMIC_TYPEC_VBUS_IRQ:
 		vbus_change = true;
+		if (pmic_typec_port->debouncing_cc)
+			pmic_typec_port->cc_change_pending = true;
+		else
+			cc_change = true;
 		break;
 	case PMIC_TYPEC_CC_STATE_IRQ:
 	case PMIC_TYPEC_ATTACH_DETACH_IRQ:
-		if (!pmic_typec_port->debouncing_cc)
+		if (pmic_typec_port->debouncing_cc)
+			pmic_typec_port->cc_change_pending = true;
+		else
 			cc_change = true;
 		break;
 	}
