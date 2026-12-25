@@ -1318,3 +1318,54 @@
 			<&epss_l3 MASTER_OSM_L3_APPS &epss_l3 SLAVE_OSM_L3>;
 };
 
+&soc {
+	qcedev_smmu: qcedev-smmu {
+		compatible = "qcom,pipa-qcedev-smmu";
+		iommus = <&apps_smmu 0x593 0>,
+			 <&apps_smmu 0x59c 0>,
+			 <&apps_smmu 0x59d 0>,
+			 <&apps_smmu 0x59e 0>;
+		qcom,iommu-vmid = <0x9>; /* VMID_CP_BITSTREAM */
+		qcom,crypto-ns-dev = <&crypto>;
+		status = "okay";
+	};
+
+	venus_sec_bitstream: venus-sec-bitstream {
+		compatible = "qcom,pipa-venus-sec-cb";
+		iommus = <&apps_smmu 0x2101 0x0404>;
+		qcom,iommu-vmid = <0x9>; /* VMID_CP_BITSTREAM */
+		status = "okay";
+	};
+
+	venus_sec_pixel: venus-sec-pixel {
+		compatible = "qcom,pipa-venus-sec-cb";
+		iommus = <&apps_smmu 0x2103 0x0400>;
+		qcom,iommu-vmid = <0xA>; /* VMID_CP_PIXEL */
+		status = "okay";
+	};
+
+	venus_sec_non_pixel: venus-sec-non-pixel {
+		compatible = "qcom,pipa-venus-sec-cb";
+		iommus = <&apps_smmu 0x2104 0x0400>;
+		qcom,iommu-vmid = <0xB>; /* VMID_CP_NON_PIXEL */
+		status = "okay";
+	};
+
+	dpu_sec_pixel: dpu-sec-pixel {
+		compatible = "qcom,pipa-dpu-sec-cb";
+		iommus = <&apps_smmu 0x821 0x400>;
+		qcom,iommu-vmid = <0xa>; /* VMID_CP_PIXEL */
+		status = "okay";
+	};
+};
+
+&venus {
+	qcom,sec-bitstream-dev = <&venus_sec_bitstream>;
+	qcom,sec-pixel-dev = <&venus_sec_pixel>;
+	qcom,sec-non-pixel-dev = <&venus_sec_non_pixel>;
+};
+
+&mdss_mdp {
+	qcom,sec-pixel-dev = <&dpu_sec_pixel>;
+};
+

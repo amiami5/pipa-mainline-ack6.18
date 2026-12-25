@@ -1030,30 +1030,82 @@ static int core_power_v4(struct venus_core *core, int on)
 	struct device *dev = core->dev;
 	struct device *pmctrl = core->pmdomains ?
 			core->pmdomains->pd_devs[0] : NULL;
+	struct device *vcodec_pd = (IS_IRIS2(core) && core->pmdomains &&
+			core->pmdomains->num_pds > 1) ?
+			core->pmdomains->pd_devs[1] : NULL;
 	int ret = 0;
 
 	if (on == POWER_ON) {
 		if (pmctrl) {
 			ret = pm_runtime_resume_and_get(pmctrl);
+			if (ret < 0)
+				return ret;
+		}
+
+		if (vcodec_pd) {
+			ret = pm_runtime_resume_and_get(vcodec_pd);
 			if (ret < 0) {
+				if (pmctrl)
+					pm_runtime_put_sync(pmctrl);
 				return ret;
 			}
 		}
 
 		ret = core_resets_reset(core);
 		if (ret) {
+			if (vcodec_pd)
+				pm_runtime_put_sync(vcodec_pd);
 			if (pmctrl)
 				pm_runtime_put_sync(pmctrl);
 			return ret;
 		}
 
 		ret = core_clks_enable(core);
-		if (ret < 0 && pmctrl)
-			pm_runtime_put_sync(pmctrl);
+		if (ret < 0) {
+			if (vcodec_pd)
+				pm_runtime_put_sync(vcodec_pd);
+			if (pmctrl)
+				pm_runtime_put_sync(pmctrl);
+			return ret;
+		}
+
+		if (vcodec_pd) {
+			ret = vcodec_clks_enable(core, core->vcodec0_clks);
+			if (ret < 0) {
+				core_clks_disable(core);
+				pm_runtime_put_sync(vcodec_pd);
+				if (pmctrl)
+					pm_runtime_put_sync(pmctrl);
+				return ret;
+			}
+		}
+
+		if (IS_IRIS2(core)) {
+			const struct venus_resources *res = core->res;
+			unsigned int i;
+
+			if (res->freq_tbl && res->freq_tbl_size) {
+				unsigned long min_freq =
+					res->freq_tbl[res->freq_tbl_size - 1].freq;
+
+				if (core_clks_set_rate(core, min_freq))
+					dev_warn(dev, "venus-sec: failed to set init rate %lu\n",
+						 min_freq);
+			}
+
+			for (i = 0; i < res->reg_tbl_size; i++)
+				writel(res->reg_tbl[i].value,
+				       core->base + res->reg_tbl[i].reg);
+		}
 	} else {
 		/* Drop the performance state vote */
 		if (core->opp_pmdomain)
 			dev_pm_opp_set_rate(dev, 0);
+
+		if (vcodec_pd) {
+			vcodec_clks_disable(core, core->vcodec0_clks);
+			pm_runtime_put_sync(vcodec_pd);
+		}
 
 		core_clks_disable(core);
 

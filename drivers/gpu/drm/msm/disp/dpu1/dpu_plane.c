@@ -851,6 +851,17 @@ static int dpu_plane_atomic_check_nosspp(struct drm_plane *plane,
 	/* state->src is 16.16, src_rect is not */
 	drm_rect_fp_to_int(&pipe_cfg->src_rect, &new_plane_state->src);
 
+	if (MSM_FORMAT_IS_YUV(msm_framebuffer_format(new_plane_state->fb))) {
+		pipe_cfg->src_rect.x1 &= ~1;
+		pipe_cfg->src_rect.y1 &= ~1;
+		pipe_cfg->src_rect.x2 &= ~1;
+		pipe_cfg->src_rect.y2 &= ~1;
+		if (drm_rect_width(&pipe_cfg->src_rect) < 2)
+			pipe_cfg->src_rect.x2 = pipe_cfg->src_rect.x1 + 2;
+		if (drm_rect_height(&pipe_cfg->src_rect) < 2)
+			pipe_cfg->src_rect.y2 = pipe_cfg->src_rect.y1 + 2;
+	}
+
 	pipe_cfg->dst_rect = new_plane_state->dst;
 
 	fb_rect.x2 = new_plane_state->fb->width;
@@ -882,15 +893,24 @@ static int dpu_plane_atomic_check_nosspp(struct drm_plane *plane,
 
 	if ((drm_rect_width(&pipe_cfg->src_rect) > max_linewidth) ||
 	     _dpu_plane_calc_clk(&crtc_state->adjusted_mode, pipe_cfg) > max_mdp_clk_rate) {
-		if (drm_rect_width(&pipe_cfg->src_rect) > 2 * max_linewidth) {
+		const struct msm_format *fmt = msm_framebuffer_format(new_plane_state->fb);
+		int src_w = drm_rect_width(&pipe_cfg->src_rect);
+		int dst_w = drm_rect_width(&pipe_cfg->dst_rect);
+		int mid_x;
+
+		if (src_w > 2 * max_linewidth) {
 			DPU_DEBUG_PLANE(pdpu, "invalid src " DRM_RECT_FMT " line:%u\n",
 					DRM_RECT_ARG(&pipe_cfg->src_rect), max_linewidth);
 			return -E2BIG;
 		}
 
 		*r_pipe_cfg = *pipe_cfg;
-		pipe_cfg->src_rect.x2 = (pipe_cfg->src_rect.x1 + pipe_cfg->src_rect.x2) >> 1;
-		pipe_cfg->dst_rect.x2 = (pipe_cfg->dst_rect.x1 + pipe_cfg->dst_rect.x2) >> 1;
+		mid_x = (pipe_cfg->src_rect.x1 + pipe_cfg->src_rect.x2) >> 1;
+		if (MSM_FORMAT_IS_YUV(fmt))
+			mid_x &= ~1;
+		pipe_cfg->src_rect.x2 = mid_x;
+		pipe_cfg->dst_rect.x2 = pipe_cfg->dst_rect.x1 +
+			mult_frac(dst_w, mid_x - pipe_cfg->src_rect.x1, src_w);
 		r_pipe_cfg->src_rect.x1 = pipe_cfg->src_rect.x2;
 		r_pipe_cfg->dst_rect.x1 = pipe_cfg->dst_rect.x2;
 	} else {
@@ -1379,6 +1399,9 @@ static void dpu_plane_sspp_update_pipe(struct drm_plane *plane,
 		trace_dpu_plane_set_scanout(pipe, layout);
 		pipe->sspp->ops.setup_sourceaddress(pipe, layout);
 	}
+	if (pipe->sspp->ops.setup_secure)
+		pipe->sspp->ops.setup_secure(pipe,
+					     msm_framebuffer_is_secure(state->fb));
 
 	/* override for color fill */
 	if (pdpu->color_fill & DPU_PLANE_COLOR_FILL_FLAG) {

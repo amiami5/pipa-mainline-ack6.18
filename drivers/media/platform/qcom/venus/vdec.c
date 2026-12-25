@@ -696,6 +696,13 @@ static int vdec_set_properties(struct venus_inst *inst)
 	u32 ptype, decode_order, conceal;
 	int ret;
 
+	if (inst->secure) {
+		ptype = HFI_PROPERTY_PARAM_SECURE_SESSION;
+		ret = hfi_session_set_property(inst, ptype, &en);
+		if (ret)
+			return ret;
+	}
+
 	if (ctr->post_loop_deb_mode) {
 		ptype = HFI_PROPERTY_CONFIG_VDEC_POST_LOOP_DEBLOCKER;
 		ret = hfi_session_set_property(inst, ptype, &en);

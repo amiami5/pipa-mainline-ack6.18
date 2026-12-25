@@ -29,6 +29,14 @@ config DMABUF_HEAPS_LEGACY_ION
 	  Expose the HOS4 QSEECom fd-return allocation ABI backed by the
 	  pipa QSEECom and trusted-application contiguous memory pools.
 
+config DMABUF_HEAPS_QCOM_SECURE
+	bool "Qualcomm Secure DMA-BUF Heaps"
+	depends on DMABUF_HEAPS && QCOM_SECURE_BUFFER
+	help
+	  Expose secure DMA-BUF heaps (qcom,secure-bitstream, qcom,secure-pixel,
+	  qcom,secure-non-pixel, qcom,secure-display) backed by hyp_assign_table()
+	  for Widevine L1 and Secure Video Path bring-up.
+
 config DMABUF_HEAPS_CMA_LEGACY
 	bool "Legacy DMA-BUF CMA Heap"
 	default y

@@ -458,6 +458,31 @@ static void dpu_hw_sspp_setup_rects(struct dpu_sw_pipe *pipe,
 	DPU_REG_WRITE(c, out_xy_off, dst_xy);
 }
 
+static void dpu_hw_sspp_setup_secure(struct dpu_sw_pipe *pipe, bool enable)
+{
+	struct dpu_hw_sspp *ctx = pipe->sspp;
+	u32 secure, mask;
+
+	if (!ctx)
+		return;
+
+	if (pipe->multirect_index == DPU_SSPP_RECT_SOLO)
+		mask = 0xF;
+	else if (pipe->multirect_index == DPU_SSPP_RECT_0)
+		mask = 0x5;
+	else
+		mask = 0xA;
+
+	secure = DPU_REG_READ(&ctx->hw, SSPP_SRC_ADDR_SW_STATUS);
+	if (enable)
+		secure |= mask;
+	else
+		secure &= ~mask;
+
+	DPU_REG_WRITE(&ctx->hw, SSPP_SRC_ADDR_SW_STATUS, secure);
+	wmb();
+}
+
 static void dpu_hw_sspp_setup_sourceaddress(struct dpu_sw_pipe *pipe,
 		struct dpu_hw_fmt_layout *layout)
 {
@@ -607,6 +632,7 @@ static void _setup_layer_ops(struct dpu_hw_sspp *c,
 	c->ops.setup_format = dpu_hw_sspp_setup_format;
 	c->ops.setup_rects = dpu_hw_sspp_setup_rects;
 	c->ops.setup_sourceaddress = dpu_hw_sspp_setup_sourceaddress;
+	c->ops.setup_secure = dpu_hw_sspp_setup_secure;
 	c->ops.setup_solidfill = dpu_hw_sspp_setup_solidfill;
 	c->ops.setup_pe = dpu_hw_sspp_setup_pe_config;
 

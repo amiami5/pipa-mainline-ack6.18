@@ -214,6 +214,13 @@ struct dpu_hw_sspp_ops {
 				    struct dpu_hw_fmt_layout *layout);
 
 	/**
+	 * setup_secure - toggle secure SMMU translation on SSPP
+	 * @pipe: Pointer to software pipe context
+	 * @enable: true for secure VMID_CP_PIXEL scanout, false for non-secure
+	 */
+	void (*setup_secure)(struct dpu_sw_pipe *pipe, bool enable);
+
+	/**
 	 * setup_csc - setup color space coversion
 	 * @ctx: Pointer to pipe context
 	 * @data: Pointer to config structure

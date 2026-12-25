@@ -1581,11 +1581,36 @@ static int dpu_dev_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	{
+		struct device_node *sec_np;
+		struct platform_device *sec_pdev;
+
+		sec_np = of_parse_phandle(dev->of_node, "qcom,sec-pixel-dev", 0);
+		if (sec_np) {
+			sec_pdev = of_find_device_by_node(sec_np);
+			of_node_put(sec_np);
+			if (sec_pdev) {
+				dpu_kms->base.sec_pixel_dev = &sec_pdev->dev;
+				dma_set_mask_and_coherent(dpu_kms->base.sec_pixel_dev,
+							  DMA_BIT_MASK(32));
+				dma_set_max_seg_size(dpu_kms->base.sec_pixel_dev,
+						     DMA_BIT_MASK(32));
+				dev_info(dev, "dpu: secure pixel context bank ready\n");
+			}
+		}
+	}
+
 	return msm_drv_probe(&pdev->dev, dpu_kms_init, &dpu_kms->base);
 }
 
 static void dpu_dev_remove(struct platform_device *pdev)
 {
+	struct msm_drm_private *priv = platform_get_drvdata(pdev);
+
+	if (priv && priv->kms && priv->kms->sec_pixel_dev) {
+		put_device(priv->kms->sec_pixel_dev);
+		priv->kms->sec_pixel_dev = NULL;
+	}
 	component_master_del(&pdev->dev, &msm_drm_ops);
 }
 
@@ -1683,12 +1708,32 @@ static struct platform_driver dpu_driver = {
 	},
 };
 
+static int dpu_sec_cb_probe(struct platform_device *pdev)
+{
+	return 0;
+}
+
+static const struct of_device_id dpu_sec_cb_of_match[] = {
+	{ .compatible = "qcom,pipa-dpu-sec-cb" },
+	{ }
+};
+
+static struct platform_driver dpu_sec_cb_driver = {
+	.probe = dpu_sec_cb_probe,
+	.driver = {
+		.name = "qcom-dpu-sec-cb",
+		.of_match_table = dpu_sec_cb_of_match,
+	},
+};
+
 void __init msm_dpu_register(void)
 {
+	platform_driver_register(&dpu_sec_cb_driver);
 	platform_driver_register(&dpu_driver);
 }
 
 void __exit msm_dpu_unregister(void)
 {
 	platform_driver_unregister(&dpu_driver);
+	platform_driver_unregister(&dpu_sec_cb_driver);
 }

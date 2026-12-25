@@ -4,6 +4,8 @@
  * Author: Rob Clark <robdclark@gmail.com>
  */
 
+#include <linux/dma-buf.h>
+#include <linux/mem-buf.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_damage_helper.h>
 #include <drm/drm_file.h>
@@ -25,6 +27,8 @@ struct msm_framebuffer {
 
 	/* Framebuffer per-plane address, if pinned, else zero: */
 	uint64_t iova[DRM_FORMAT_MAX_PLANES];
+	struct dma_buf_attachment *sec_attach[DRM_FORMAT_MAX_PLANES];
+	struct sg_table *sec_sgt[DRM_FORMAT_MAX_PLANES];
 	atomic_t prepare_count;
 };
 #define to_msm_framebuffer(x) container_of(x, struct msm_framebuffer, base)
@@ -74,6 +78,12 @@ void msm_framebuffer_describe(struct drm_framebuffer *fb, struct seq_file *m)
 }
 #endif
 
+bool msm_framebuffer_is_secure(struct drm_framebuffer *fb)
+{
+	return fb && fb->obj[0] && fb->obj[0]->dma_buf &&
+	       !mem_buf_dma_buf_exclusive_owner(fb->obj[0]->dma_buf);
+}
+
 /* prepare/pin all the fb's bo's for scanout.
  */
 int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
@@ -88,6 +98,71 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
 
 	if (atomic_inc_return(&msm_fb->prepare_count) > 1)
 		return 0;
+
+	if (msm_framebuffer_is_secure(fb)) {
+		struct device *sec_dev = priv->kms->sec_pixel_dev;
+
+		if (!sec_dev) {
+			atomic_dec(&msm_fb->prepare_count);
+			if (needs_dirtyfb)
+				refcount_dec(&msm_fb->dirtyfb);
+			return -ENODEV;
+		}
+
+		for (i = 0; i < n; i++) {
+			struct dma_buf *dmabuf = fb->obj[i]->dma_buf;
+			struct dma_buf_attachment *attach;
+			struct sg_table *sgt;
+
+			if (i > 0 && fb->obj[i] == fb->obj[0]) {
+				msm_fb->iova[i] = msm_fb->iova[0];
+				continue;
+			}
+			if (!dmabuf) {
+				ret = -EINVAL;
+				goto err_sec_cleanup;
+			}
+
+			attach = dma_buf_attach(dmabuf, sec_dev);
+			if (IS_ERR(attach)) {
+				ret = PTR_ERR(attach);
+				goto err_sec_cleanup;
+			}
+
+			sgt = dma_buf_map_attachment(attach, DMA_TO_DEVICE);
+			if (IS_ERR(sgt)) {
+				dma_buf_detach(dmabuf, attach);
+				ret = PTR_ERR(sgt);
+				goto err_sec_cleanup;
+			}
+
+			msm_fb->sec_attach[i] = attach;
+			msm_fb->sec_sgt[i] = sgt;
+			msm_fb->iova[i] = sg_dma_address(sgt->sgl);
+		}
+		return 0;
+
+err_sec_cleanup:
+		dev_err_ratelimited(fb->dev->dev,
+				    "dpu-sec: prepare failed fb=%u ret=%d\n",
+				    fb->base.id, ret);
+		while (i--) {
+			if (msm_fb->sec_attach[i]) {
+				dma_buf_unmap_attachment(msm_fb->sec_attach[i],
+							 msm_fb->sec_sgt[i],
+							 DMA_TO_DEVICE);
+				dma_buf_detach(fb->obj[i]->dma_buf,
+					       msm_fb->sec_attach[i]);
+				msm_fb->sec_attach[i] = NULL;
+				msm_fb->sec_sgt[i] = NULL;
+			}
+		}
+		memset(msm_fb->iova, 0, sizeof(msm_fb->iova));
+		atomic_dec(&msm_fb->prepare_count);
+		if (needs_dirtyfb)
+			refcount_dec(&msm_fb->dirtyfb);
+		return ret;
+	}
 
 	for (i = 0; i < n; i++) {
 		msm_gem_vma_get(fb->obj[i]);
@@ -115,6 +190,21 @@ void msm_framebuffer_cleanup(struct drm_framebuffer *fb, bool needed_dirtyfb)
 		return;
 
 	memset(msm_fb->iova, 0, sizeof(msm_fb->iova));
+
+	if (msm_fb->sec_attach[0]) {
+		for (i = 0; i < n; i++) {
+			if (msm_fb->sec_attach[i]) {
+				dma_buf_unmap_attachment(msm_fb->sec_attach[i],
+							 msm_fb->sec_sgt[i],
+							 DMA_TO_DEVICE);
+				dma_buf_detach(fb->obj[i]->dma_buf,
+					       msm_fb->sec_attach[i]);
+				msm_fb->sec_attach[i] = NULL;
+				msm_fb->sec_sgt[i] = NULL;
+			}
+		}
+		return;
+	}
 
 	for (i = 0; i < n; i++) {
 		msm_gem_unpin_iova(fb->obj[i], vm);

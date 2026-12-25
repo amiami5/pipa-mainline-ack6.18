@@ -14,4 +14,8 @@ int mem_buf_dma_buf_set_destructor(struct dma_buf *dmabuf,
 				   mem_buf_dma_buf_destructor dtor,
 				   void *dtor_data);
 
+/* Internal registration for secure dma-buf heaps (VMID_CP_*). */
+int mem_buf_register_secure_dmabuf(struct dma_buf *dmabuf, int vmid, int perm);
+void mem_buf_unregister_secure_dmabuf(struct dma_buf *dmabuf);
+
 #endif

@@ -374,11 +374,16 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 		power-domains = <&gpucc GPU_CX_GDSC>;
-		/* No secure GPU context until its VMID backend is ported. */
 		gfx3d_user {
 			compatible = "qcom,smmu-kgsl-cb";
 			iommus = <&adreno_smmu 0 0x401>;
 			qcom,gpu-offset = <0xa8000>;
+		};
+
+		gfx3d_secure {
+			compatible = "qcom,smmu-kgsl-cb";
+			iommus = <&adreno_smmu 0x2 0x400>;
+			qcom,iommu-vmid = <0xa>; /* VMID_CP_PIXEL */
 		};
 	};
 };
