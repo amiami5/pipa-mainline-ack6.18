@@ -767,15 +767,18 @@ static int ov13b10_read_reg(struct ov13b10 *ov13b,
 	msgs[1].len = len;
 	msgs[1].buf = &data_be_p[4 - len];
 
-	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
-	if (ret != ARRAY_SIZE(msgs)) {
-		dev_err(ov13b->dev, "i2c read reg 0x%04x failed: %d\n", reg, ret);
-		return ret < 0 ? ret : -EIO;
+	for (int attempt = 0; attempt < 3; attempt++) {
+		ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
+		if (ret == ARRAY_SIZE(msgs)) {
+			*val = be32_to_cpu(data_be);
+			return 0;
+		}
+		if (attempt < 2)
+			usleep_range(5000, 6000);
 	}
 
-	*val = be32_to_cpu(data_be);
-
-	return 0;
+	dev_err(ov13b->dev, "i2c read reg 0x%04x failed: %d\n", reg, ret);
+	return ret < 0 ? ret : -EIO;
 }
 
 /* Write registers up to 4 at a time */
@@ -801,10 +804,14 @@ static int ov13b10_write_reg(struct ov13b10 *ov13b,
 	while (val_i < 4)
 		buf[buf_i++] = val_p[val_i++];
 
-	if (i2c_master_send(client, buf, len + 2) != len + 2)
-		return -EIO;
+	for (int attempt = 0; attempt < 3; attempt++) {
+		if (i2c_master_send(client, buf, len + 2) == len + 2)
+			return 0;
+		if (attempt < 2)
+			usleep_range(5000, 6000);
+	}
 
-	return 0;
+	return -EIO;
 }
 
 /* Write a list of registers */

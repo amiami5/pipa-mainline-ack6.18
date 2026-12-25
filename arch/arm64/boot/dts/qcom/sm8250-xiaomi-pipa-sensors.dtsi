@@ -142,6 +142,7 @@
 		compatible = "dongwoon,dw9714";
 		reg = <0x0c>;
 		vcc-supply = <&vreg_l7c_2p85>;
+		vio-supply = <&vreg_l1c_1p8>;
 	};
 
 	camera_wide: camera@10 {
@@ -161,7 +162,7 @@
 		dvdd-supply = <&vreg_l3c_camera>;
 		lens-focus = <&camera_wide_vcm>;
 
-		rotation = <90>;
+		rotation = <270>;
 		orientation = <1>; /* rear */
 
 		port {
