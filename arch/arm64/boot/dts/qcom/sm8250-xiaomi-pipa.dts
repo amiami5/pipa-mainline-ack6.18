@@ -942,6 +942,40 @@
 	};
 };
 
+&i2c17 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	redriver@28 {
+		compatible = "parade,ps5169";
+		reg = <0x28>;
+		enable-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		orientation-switch;
+		mode-switch;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				ps5169_ss_out: endpoint {
+					remote-endpoint = <&pm8150b_ss_in>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				ps5169_ss_in: endpoint {
+					remote-endpoint = <&usb_1_qmpphy_out>;
+				};
+			};
+		};
+	};
+};
+
 &spmi_bus {
 	pmic@2 {
 		fuel-gauge@4000 {
@@ -1135,7 +1169,7 @@
 				reg = <1>;
 
 				pm8150b_ss_in: endpoint {
-					remote-endpoint = <&usb_1_qmpphy_out>;
+					remote-endpoint = <&ps5169_ss_out>;
 				};
 			};
 		};
@@ -1171,7 +1205,7 @@
 };
 
 &usb_1_qmpphy_out {
-	remote-endpoint = <&pm8150b_ss_in>;
+	remote-endpoint = <&ps5169_ss_in>;
 };
 
 &ufs_mem_hc {
