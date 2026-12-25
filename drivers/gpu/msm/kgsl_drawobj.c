@@ -1527,6 +1527,13 @@ int kgsl_drawobj_cmd_add_memlist(struct kgsl_device *device,
 	if (ret <= 0)
 		return ret;
 
+	/*
+	 * Match 4.19 kgsl_copy_from_user() semantics: clamp to sizeof(obj) so
+	 * copy_struct_from_user() does not read and validate beyond the struct
+	 * when older userspace passes a larger size.
+	 */
+	size = min(size, (unsigned int)sizeof(obj));
+
 	for (i = 0; i < count; i++) {
 		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
 			return -EFAULT;
@@ -1604,6 +1611,13 @@ int kgsl_drawobj_sync_add_synclist(struct kgsl_device *device,
 
 	if (syncobj->synclist == NULL)
 		return -ENOMEM;
+
+	/*
+	 * Match 4.19 kgsl_copy_from_user() semantics: clamp to sizeof(syncpoint)
+	 * so copy_struct_from_user() does not read and validate beyond the
+	 * struct when older userspace passes a larger size.
+	 */
+	size = min(size, (unsigned int)sizeof(syncpoint));
 
 	for (i = 0; i < count; i++) {
 		if (copy_struct_from_user(&syncpoint, sizeof(syncpoint), ptr, size))
