@@ -314,6 +314,14 @@ config PIPA_RQ_STATS
 	  pipa vendor IRQ balancer. A deferrable timer avoids waking an idle
 	  CPU only for IRQ balancing. No scheduler tuning is performed.
 
+config QCOM_SECURE_BUFFER
+	bool "Qualcomm Secure Buffer (hyp_assign_table) support"
+	depends on QCOM_SCM
+	help
+	  Provide hyp_assign_table() and VMID permission helpers backed by
+	  qcom_scm_assign_mem() for secure DMA-BUF heaps, KGSL protected
+	  contexts, and Widevine L1 secure video path bring-up.
+
 config QCOM_INLINE_CRYPTO_ENGINE
 	tristate
 	select QCOM_SCM

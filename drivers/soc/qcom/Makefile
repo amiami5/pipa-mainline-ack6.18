@@ -40,6 +40,7 @@ obj-$(CONFIG_PIPA_PCIE_DRV)	+= pipa-pcie.o
 obj-$(CONFIG_PIPA_RQ_STATS)	+= pipa-rq-stats.o
 obj-$(CONFIG_PIPA_SSR_COMPAT)	+= pipa-ssr-compat.o
 obj-$(CONFIG_PIPA_SMCINVOKE)	+= smcinvoke.o
+obj-$(CONFIG_QCOM_SECURE_BUFFER) += secure_buffer.o
 qcom_ice-objs			+= ice.o
 obj-$(CONFIG_QCOM_INLINE_CRYPTO_ENGINE)	+= qcom_ice.o
 obj-$(CONFIG_QCOM_PBS) +=	qcom-pbs.o
