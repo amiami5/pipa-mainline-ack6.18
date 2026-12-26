@@ -1442,6 +1442,7 @@ static struct clk_branch gcc_gpu_memnoc_gfx_clk = {
 		.hw.init = &(struct clk_init_data){
 			.name = "gcc_gpu_memnoc_gfx_clk",
 			.ops = &clk_branch2_ops,
+			.flags = CLK_DONT_HOLD_STATE,
 		},
 	},
 };
@@ -1455,6 +1456,7 @@ static struct clk_branch gcc_gpu_snoc_dvm_gfx_clk = {
 		.hw.init = &(struct clk_init_data){
 			.name = "gcc_gpu_snoc_dvm_gfx_clk",
 			.ops = &clk_branch2_ops,
+			.flags = CLK_DONT_HOLD_STATE,
 		},
 	},
 };

@@ -193,6 +193,7 @@ static struct clk_branch gpu_cc_cxo_clk = {
 		.hw.init = &(struct clk_init_data){
 			.name = "gpu_cc_cxo_clk",
 			.ops = &clk_branch2_ops,
+			.flags = CLK_DONT_HOLD_STATE,
 		},
 	},
 };
