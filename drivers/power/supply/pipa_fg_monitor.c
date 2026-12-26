@@ -47,13 +47,16 @@ struct pipa_fg {
 	struct iio_channel *chg_temp;
 	struct delayed_work work;
 	struct delayed_work policy_work;
+	struct wakeup_source *policy_ws;
 	struct device *dev;
 	atomic_t attach_seq;
 	unsigned int policy_seq, retry_seq, retries, ramp_count;
 	unsigned int transient_errors, fault_recoveries, cooldown_polls;
+	unsigned int non_eligible_polls;
 	unsigned int policy_saved[4];
 	unsigned int dcp_limit_ma;
 	bool auto_enabled, policy_active, policy_blocked, policy_stopped;
+	bool policy_idle_usb;
 	bool tcpm_owned;
 	bool auto_pd_enabled;
 	int qc_probe_error;
@@ -1118,6 +1121,8 @@ static void pipa_policy_work(struct work_struct *work)
 		fg->transient_errors = 0;
 		fg->fault_recoveries = 0;
 		fg->cooldown_polls = 0;
+		fg->non_eligible_polls = 0;
+		WRITE_ONCE(fg->policy_idle_usb, false);
 		/* A failed restore must be retried before clearing the latch. */
 		if (!fg->policy_active)
 			fg->policy_blocked = false;
@@ -1125,11 +1130,15 @@ static void pipa_policy_work(struct work_struct *work)
 	if (!(fg->tcpm_owned ? fg->auto_pd_enabled : fg->auto_enabled) ||
 	    fg->policy_stopped) {
 		pipa_policy_restore(fg);
+		__pm_relax(fg->policy_ws);
 		goto unlock;
 	}
 	ret = regmap_read(fg->regmap, 0x1310, &present);
 	if (ret || !(present & BIT(4))) {
 		pipa_policy_restore(fg);
+		fg->non_eligible_polls = 0;
+		WRITE_ONCE(fg->policy_idle_usb, false);
+		__pm_relax(fg->policy_ws);
 		goto unlock;
 	}
 	if (fg->policy_active && fg->policy_seq != seq) {
@@ -1169,12 +1178,22 @@ static void pipa_policy_work(struct work_struct *work)
 					 fg->tcpm_owned ? "PD" : "DCP", ret,
 					 fg->fault_recoveries);
 			}
+		} else if (++fg->non_eligible_polls >= 2) {
+			/* Non-eligible attachment (e.g. PC SDP 500mA): stop holding
+			 * a wakeup source across suspend/resume until replugged.
+			 */
+			WRITE_ONCE(fg->policy_idle_usb, true);
+			__pm_relax(fg->policy_ws);
 		}
 		goto unlock;
 	}
 	fg->transient_errors = 0;
-	if (fg->policy_blocked)
+	fg->non_eligible_polls = 0;
+	WRITE_ONCE(fg->policy_idle_usb, false);
+	if (fg->policy_blocked) {
+		__pm_relax(fg->policy_ws);
 		goto unlock;
+	}
 	if (!fg->policy_active && fg->cooldown_polls > 0) {
 		fg->cooldown_polls--;
 		goto unlock;
@@ -1233,6 +1252,11 @@ static void pipa_policy_work(struct work_struct *work)
 		if (ret || icl_setting != pipa_policy_target(fg)) {
 			pipa_policy_restore(fg);
 			fg->policy_blocked = true;
+			__pm_relax(fg->policy_ws);
+		} else if (fg->ramp_count < 20) {
+			__pm_wakeup_event(fg->policy_ws, 2000);
+		} else {
+			__pm_relax(fg->policy_ws);
 		}
 	}
 unlock:
@@ -1272,6 +1296,8 @@ static ssize_t auto_dcp_store(struct device *dev, struct device_attribute *attr,
 		return -EBUSY;
 	mutex_lock(&fg->apsd_lock);
 	fg->auto_enabled = enabled;
+	fg->non_eligible_polls = 0;
+	WRITE_ONCE(fg->policy_idle_usb, false);
 	if (!enabled && !fg->tcpm_owned)
 		ret = pipa_policy_restore(fg);
 	mutex_unlock(&fg->apsd_lock);
@@ -1312,6 +1338,8 @@ static ssize_t auto_pd_store(struct device *dev, struct device_attribute *attr,
 		ret = -EBUSY;
 	} else {
 		fg->auto_pd_enabled = enabled;
+		fg->non_eligible_polls = 0;
+		WRITE_ONCE(fg->policy_idle_usb, false);
 		if (!enabled)
 			ret = pipa_policy_restore(fg);
 		if (!fg->policy_active)
@@ -2297,6 +2325,8 @@ static void pipa_fg_stop(void *data)
 	mutex_lock(&fg->apsd_lock);
 	pipa_policy_restore(fg);
 	mutex_unlock(&fg->apsd_lock);
+	wakeup_source_unregister(fg->policy_ws);
+	fg->policy_ws = NULL;
 }
 
 /* Observe real attach/detach events before enabling an automatic ICL policy.
@@ -2313,6 +2343,8 @@ static irqreturn_t pipa_usb_plugin_irq(int irq, void *data)
 	mutex_lock(&fg->apsd_lock);
 	pipa_policy_restore(fg);
 	fg->retries = 0;
+	fg->non_eligible_polls = 0;
+	WRITE_ONCE(fg->policy_idle_usb, false);
 	if (!fg->policy_active)
 		fg->policy_blocked = false;
 	ret = regmap_read(fg->regmap, 0x1310, &present);
@@ -2322,10 +2354,12 @@ static irqreturn_t pipa_usb_plugin_irq(int irq, void *data)
 		dev_info(fg->psy->dev.parent, "USB plugin IRQ present=%d status=%#x\n",
 			 !!(present & BIT(4)), present);
 		/* Keep the device awake long enough for resume + ramp-up when
-		 * charging starts while suspended.
+		 * charging starts while suspended; relax immediately on unplug.
 		 */
 		if (present & BIT(4))
-			pm_wakeup_event(fg->dev, 30000);
+			__pm_wakeup_event(fg->policy_ws, 15000);
+		else
+			__pm_relax(fg->policy_ws);
 	}
 	power_supply_changed(fg->psy);
 	power_supply_changed(fg->usb);
@@ -2351,12 +2385,14 @@ static int pipa_fg_resume(struct device *dev)
 {
 	struct pipa_fg *fg = dev_get_drvdata(dev);
 	unsigned int present = 0;
+	bool auto_policy = fg->tcpm_owned ? READ_ONCE(fg->auto_pd_enabled)
+					  : READ_ONCE(fg->auto_enabled);
 
 	WRITE_ONCE(fg->policy_stopped, false);
-	if (!regmap_read(fg->regmap, 0x1310, &present) &&
+	if (auto_policy && !regmap_read(fg->regmap, 0x1310, &present) &&
 	    (present & BIT(4)) && !READ_ONCE(fg->policy_active) &&
-	    !READ_ONCE(fg->policy_blocked))
-		pm_wakeup_event(fg->dev, 15000);
+	    !READ_ONCE(fg->policy_blocked) && !READ_ONCE(fg->policy_idle_usb))
+		__pm_wakeup_event(fg->policy_ws, 3000);
 	mod_delayed_work(system_wq, &fg->policy_work, msecs_to_jiffies(500));
 	return 0;
 }
@@ -2472,6 +2508,9 @@ static int pipa_fg_probe(struct platform_device *pdev)
 				     "Xiaomi charging reporting unavailable\n");
 	INIT_DEFERRABLE_WORK(&fg->work, pipa_fg_poll);
 	INIT_DELAYED_WORK(&fg->policy_work, pipa_policy_work);
+	fg->policy_ws = wakeup_source_register(&pdev->dev, "pipa-fg-policy");
+	if (!fg->policy_ws)
+		return -ENOMEM;
 	ret = devm_add_action_or_reset(&pdev->dev, pipa_fg_stop, fg);
 	if (ret)
 		return ret;
