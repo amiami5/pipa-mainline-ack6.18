@@ -463,6 +463,16 @@ int ath11k_mhi_start(struct ath11k_pci *ab_pci)
 
 void ath11k_mhi_stop(struct ath11k_pci *ab_pci, bool is_suspend)
 {
+	struct ath11k_base *ab = ab_pci->ab;
+	u32 saved_timeout = ab_pci->mhi_ctrl->timeout_ms;
+
+	/* During crash/WoW reset, an unresponsive device can stall
+	 * mhi_pm_disable_transition() for >40s with the default 20s MHI
+	 * timeout, causing mac80211 hardware restart to time out first.
+	 */
+	if (!is_suspend && ab->is_reset)
+		ab_pci->mhi_ctrl->timeout_ms = min_t(u32, saved_timeout, 4000);
+
 	/* During suspend we need to use mhi_power_down_keep_dev()
 	 * workaround, otherwise ath11k_core_resume() will timeout
 	 * during resume.
@@ -471,6 +481,8 @@ void ath11k_mhi_stop(struct ath11k_pci *ab_pci, bool is_suspend)
 		mhi_power_down_keep_dev(ab_pci->mhi_ctrl, true);
 	else
 		mhi_power_down(ab_pci->mhi_ctrl, true);
+
+	ab_pci->mhi_ctrl->timeout_ms = saved_timeout;
 
 	mhi_unprepare_after_power_down(ab_pci->mhi_ctrl);
 }

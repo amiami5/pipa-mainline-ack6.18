@@ -6443,6 +6443,9 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
 		}
 	}
 
+	if (ar->state == ATH11K_STATE_ON)
+		ieee80211_wake_queues(ar->hw);
+
 	mutex_unlock(&ar->conf_mutex);
 
 	rcu_assign_pointer(ab->pdevs_active[ar->pdev_idx],

@@ -2584,13 +2584,19 @@ static void ath11k_core_restart(struct work_struct *work)
 
 	if (ab->is_reset) {
 		complete_all(&ab->reconfigure_complete);
-		/* An OFF radio gets no mac80211 reconfig_complete callback. */
-		if (ab->pipa_pm && ab->pdevs[0].ar &&
-		    READ_ONCE(ab->pdevs[0].ar->state) == ATH11K_STATE_OFF) {
-			ab->is_reset = false;
-			atomic_set(&ab->reset_count, 0);
-			atomic_set(&ab->fail_cont_count, 0);
-			complete(&ab->reset_complete);
+		/* A radio that already exited RESTARTING/RESTARTED gets no
+		 * mac80211 reconfig_complete callback.
+		 */
+		if (ab->pipa_pm && ab->pdevs[0].ar) {
+			enum ath11k_state state = READ_ONCE(ab->pdevs[0].ar->state);
+
+			if (state == ATH11K_STATE_OFF || state == ATH11K_STATE_ON) {
+				ab->is_reset = false;
+				atomic_set(&ab->reset_count, 0);
+				atomic_set(&ab->fail_cont_count, 0);
+				ieee80211_wake_queues(ab->pdevs[0].ar->hw);
+				complete(&ab->reset_complete);
+			}
 		}
 	} else {
 		ath11k_core_post_reconfigure_recovery(ab);
