@@ -16,74 +16,15 @@
 #include "pm8150.dtsi"
 #include "pm8150b.dtsi"
 #include "pm8150l.dtsi"
-#include "sm8250-xiaomi-pipa-camera.dtsi"
-#include "sm8250-xiaomi-pipa-isp.dtsi"
-#include "sm8250-xiaomi-pipa-icp.dtsi"
-/* Disabled for mainline i2c-qcom-cci (uses qcom,sm8250-cci from sm8250.dtsi) */
+/* Disabled for mainline CAMSS + i2c-qcom-cci: leaving unbound downstream
+ * Spectra camera nodes (cam-cpas, etc.) enabled permanently blocks
+ * sync_state() on GCC, CAM_CC, CNOC, SNOC, MNOC, and GEM_NOC, preventing
+ * DDR LPM, CXSD, and AOSD deep sleep.
+ */
+/* #include "sm8250-xiaomi-pipa-camera.dtsi" */
+/* #include "sm8250-xiaomi-pipa-isp.dtsi" */
+/* #include "sm8250-xiaomi-pipa-icp.dtsi" */
 /* #include "sm8250-xiaomi-pipa-cci.dtsi" */
-
-/* Downstream Spectra control-plane devices; CAMSS remains disabled. */
-&soc {
-	cam-request-manager {
-		compatible = "qcom,cam-req-mgr";
-	};
-
-	cam-sync {
-		compatible = "qcom,cam-sync";
-	};
-
-	cam-smmu {
-		compatible = "qcom,msm-cam-smmu";
-		cam-secure {
-			compatible = "qcom,msm-cam-smmu-cb";
-			label = "cam-secure";
-			cam-smmu-label = "cam-secure";
-			qcom,secure-cb;
-		};
-
-		/* Modern CDM driver looks up the label without the cell index. */
-		cpas-cdm {
-			compatible = "qcom,msm-cam-smmu-cb";
-			iommus = <&apps_smmu 0x20c0 0x400>,
-				 <&apps_smmu 0x24c0 0x400>;
-			label = "cpas-cdm";
-			cam-smmu-label = "cpas-cdm";
-			qcom,iommu-dma-addr-pool = <0x07400000 0xd8c00000>;
-			iova-mem-map {
-				iova-mem-region-io {
-					iova-region-name = "io";
-					iova-region-start = <0x07400000>;
-					iova-region-len = <0xd8c00000>;
-					iova-region-id = <3>;
-				};
-			};
-		};
-
-		/* E404 Kona full IFE stream IDs and non-secure IO window. */
-		ife {
-			compatible = "qcom,msm-cam-smmu-cb";
-			iommus = <&apps_smmu 0x800 0x400>,
-				 <&apps_smmu 0x801 0x400>,
-				 <&apps_smmu 0x840 0x400>,
-				 <&apps_smmu 0x841 0x400>,
-				 <&apps_smmu 0xc00 0x400>,
-				 <&apps_smmu 0xc01 0x400>,
-				 <&apps_smmu 0xc40 0x400>,
-				 <&apps_smmu 0xc41 0x400>;
-			label = "ife";
-			cam-smmu-label = "ife";
-			qcom,iommu-dma-addr-pool = <0x07400000 0xd8c00000>;
-			iova-mem-map {
-				iova-mem-region-io {
-					iova-region-name = "io";
-					iova-region-start = <0x07400000>;
-					iova-region-len = <0xd8c00000>;
-					iova-region-id = <3>;
-				};
-			};
-		};
-	};
-};
 
 /* E404 pipa uses PM8150L channel 0 (one-based channel 1 upstream). */
 &pm8150l_flash {
@@ -1264,8 +1205,9 @@
 #include "sm8250-xiaomi-pipa-wifi.dtsi"
 #include "sm8250-xiaomi-pipa-audio.dtsi"
 #include "sm8250-xiaomi-pipa-sensors.dtsi"
-#include "sm8250-xiaomi-pipa-phy.dtsi"
-#include "sm8250-xiaomi-pipa-jpeg.dtsi"
+/* Disabled for mainline CAMSS (unbound downstream CSIPHY/JPEG nodes block CAM_CC sync_state) */
+/* #include "sm8250-xiaomi-pipa-phy.dtsi" */
+/* #include "sm8250-xiaomi-pipa-jpeg.dtsi" */
 #include "sm8250-xiaomi-pipa-board-thermals.dtsi"
 
 #include "sm8250-xiaomi-pipa-pen.dtsi"
