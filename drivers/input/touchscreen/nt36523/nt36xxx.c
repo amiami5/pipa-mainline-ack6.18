@@ -1864,8 +1864,6 @@ static int32_t nvt_ts_resume(struct device *dev)
 	WRITE_ONCE(ts->gesture_armed, false);
 
 	mutex_lock(&ts->lock);
-	if (ts->irq_enabled)
-		nvt_irq_enable(false);
 	WRITE_ONCE(ts->gesture_armed, false);
 
 	NVT_LOG("resume start\n");
