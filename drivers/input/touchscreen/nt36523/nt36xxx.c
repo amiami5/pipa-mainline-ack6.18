@@ -1780,7 +1780,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	bTouchIsAwake = 0;
 
 	ts->gesture_armed = false;
-	if (ts->db_wakeup && device_may_wakeup(dev)) {
+	if (READ_ONCE(ts->db_wakeup) && device_may_wakeup(dev)) {
 		int ret;
 
 		ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD);
@@ -1809,10 +1809,10 @@ static int32_t nvt_ts_suspend(struct device *dev)
 		CTP_SPI_WRITE(ts->client, buf, 2);
 	}
 
-	mutex_unlock(&ts->lock);
-
-	if (READ_ONCE(ts->gesture_armed))
+	if (ts->gesture_armed)
 		nvt_irq_enable(true);
+
+	mutex_unlock(&ts->lock);
 
 	/* release all touches */
 #if MT_PROTOCOL_B
@@ -1864,6 +1864,9 @@ static int32_t nvt_ts_resume(struct device *dev)
 	WRITE_ONCE(ts->gesture_armed, false);
 
 	mutex_lock(&ts->lock);
+	if (ts->irq_enabled)
+		nvt_irq_enable(false);
+	WRITE_ONCE(ts->gesture_armed, false);
 
 	NVT_LOG("resume start\n");
 	ts->ic_state = NVT_IC_RESUME_IN;
