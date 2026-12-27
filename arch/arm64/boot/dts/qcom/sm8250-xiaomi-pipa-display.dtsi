@@ -43,6 +43,23 @@
 		enn-supply = <&bl_vddneg_5p5>;
 		reset-gpios = <&tlmm 75 GPIO_ACTIVE_HIGH>;
 		backlight = <&backlight>;
+
+		/*
+		 * HDR10 / wide-gamut capability, extracted from the stock
+		 * device dtbo (slot _b, dtbo_idx=9) panel node for the
+		 * qcom,mdss_dsi_m82_42_02_0b_dual_dphy_video panel. Consumed
+		 * by dsi_mgr_install_hdr_caps() to publish the vendor
+		 * hdr_properties / ext_hdr_properties connector blobs that
+		 * the stock composer HAL reads for getHdrCapabilities().
+		 * Luminance values are in the vendor's raw units
+		 * (0.0001 nit), e.g. peak 4200000 => 420 nits.
+		 */
+		qcom,mdss-dsi-panel-hdr-enabled;
+		qcom,mdss-dsi-panel-hdr-color-primaries =
+			<0x38a4 0x3c8c 0x7d00 0x4268 0x3c8c 0x7530 0x1f40 0xbb8>;
+		qcom,mdss-dsi-panel-peak-brightness = <4200000>;
+		qcom,mdss-dsi-panel-blackness-level = <3230>;
+
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&pipa_display_reset_active &pipa_display_te>;
 		pinctrl-1 = <&pipa_display_reset_sleep &pipa_display_te>;
