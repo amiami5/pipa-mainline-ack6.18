@@ -42,6 +42,7 @@ struct ps5169 {
 	struct regulator *vdd33_supply;
 	struct regulator *vdd18_supply;
 	bool present;
+	bool powered;
 
 	struct typec_switch_dev *sw;
 	struct typec_mux_dev *mux;
@@ -93,6 +94,84 @@ static const struct regmap_config ps5169_regmap_config = {
 	.max_register = 0xff,
 };
 
+static int ps5169_init_regs(struct ps5169 *ps)
+{
+	int i, ret;
+
+	ret = regmap_write(ps->regmap, 0x9d, 0x80);
+	if (ret)
+		return ret;
+	msleep(10);
+	ret = regmap_write(ps->regmap, 0x9d, 0x00);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < ARRAY_SIZE(ps5169_init_seq); i++) {
+		ret = regmap_write(ps->regmap,
+				   ps5169_init_seq[i].reg,
+				   ps5169_init_seq[i].val);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+static int ps5169_power_on(struct ps5169 *ps, bool reinit)
+{
+	int ret;
+
+	if (ps->powered)
+		return 0;
+
+	if (ps->vdd33_supply) {
+		ret = regulator_enable(ps->vdd33_supply);
+		if (ret)
+			return ret;
+	}
+
+	if (ps->vdd18_supply) {
+		ret = regulator_enable(ps->vdd18_supply);
+		if (ret) {
+			if (ps->vdd33_supply)
+				regulator_disable(ps->vdd33_supply);
+			return ret;
+		}
+	}
+
+	if (ps->enable_gpio) {
+		gpiod_set_value_cansleep(ps->enable_gpio, 1);
+		msleep(50);
+	}
+
+	ps->powered = true;
+
+	if (reinit) {
+		ret = ps5169_init_regs(ps);
+		if (ret) {
+			dev_warn(ps->dev, "PS5169 re-init failed (%d)\n", ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+static void ps5169_power_off(struct ps5169 *ps)
+{
+	if (!ps->powered)
+		return;
+
+	if (ps->enable_gpio)
+		gpiod_set_value_cansleep(ps->enable_gpio, 0);
+	if (ps->vdd18_supply)
+		regulator_disable(ps->vdd18_supply);
+	if (ps->vdd33_supply)
+		regulator_disable(ps->vdd33_supply);
+
+	ps->powered = false;
+}
+
 static int ps5169_init_chip(struct ps5169 *ps)
 {
 	unsigned int id_l = 0, id_h = 0, rev_l = 0, rev_h = 0;
@@ -119,23 +198,7 @@ static int ps5169_init_chip(struct ps5169 *ps)
 	dev_info(ps->dev, "PS5169 detected (id=0x%02x%02x rev=0x%02x%02x)\n",
 		 id_h, id_l, rev_h, rev_l);
 
-	ret = regmap_write(ps->regmap, 0x9d, 0x80);
-	if (ret)
-		return ret;
-	msleep(10);
-	ret = regmap_write(ps->regmap, 0x9d, 0x00);
-	if (ret)
-		return ret;
-
-	for (i = 0; i < ARRAY_SIZE(ps5169_init_seq); i++) {
-		ret = regmap_write(ps->regmap,
-				   ps5169_init_seq[i].reg,
-				   ps5169_init_seq[i].val);
-		if (ret)
-			return ret;
-	}
-
-	return 0;
+	return ps5169_init_regs(ps);
 }
 
 static int ps5169_apply_state(struct ps5169 *ps)
@@ -151,8 +214,17 @@ static int ps5169_apply_state(struct ps5169 *ps)
 
 	if (ps->orientation == TYPEC_ORIENTATION_NONE ||
 	    ps->mode == TYPEC_STATE_SAFE) {
-		cfg = PS5169_MODE_SAFE;
-	} else if (ps->mode == TYPEC_STATE_USB) {
+		ps5169_power_off(ps);
+		dev_dbg(ps->dev, "orientation=%d mode=%lu -> powered off\n",
+			ps->orientation, ps->mode);
+		return 0;
+	}
+
+	ret = ps5169_power_on(ps, true);
+	if (ret)
+		return ret;
+
+	if (ps->mode == TYPEC_STATE_USB) {
 		cfg = reverse ? PS5169_MODE_USB_REVERSE : PS5169_MODE_USB_NORMAL;
 	} else if (ps->svid == USB_TYPEC_DP_SID) {
 		switch (ps->mode) {
@@ -266,30 +338,14 @@ static int ps5169_probe(struct i2c_client *client)
 		return dev_err_probe(dev, PTR_ERR(ps->vdd18_supply),
 				     "failed to get vdd18 supply\n");
 
-	if (ps->vdd33_supply) {
-		ret = regulator_enable(ps->vdd33_supply);
-		if (ret)
-			return dev_err_probe(dev, ret, "failed to enable vdd33\n");
-	}
+	ps->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_LOW);
+	if (IS_ERR(ps->enable_gpio))
+		return dev_err_probe(dev, PTR_ERR(ps->enable_gpio),
+				     "failed to get enable gpio\n");
 
-	if (ps->vdd18_supply) {
-		ret = regulator_enable(ps->vdd18_supply);
-		if (ret) {
-			if (ps->vdd33_supply)
-				regulator_disable(ps->vdd33_supply);
-			return dev_err_probe(dev, ret, "failed to enable vdd18\n");
-		}
-	}
-
-	ps->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_HIGH);
-	if (IS_ERR(ps->enable_gpio)) {
-		ret = dev_err_probe(dev, PTR_ERR(ps->enable_gpio),
-				    "failed to get enable gpio\n");
-		goto err_disable_regs;
-	}
-
-	if (ps->enable_gpio)
-		msleep(50);
+	ret = ps5169_power_on(ps, false);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to power on PS5169\n");
 
 	ps->typec_switch = fwnode_typec_switch_get(dev->fwnode);
 	if (IS_ERR(ps->typec_switch)) {
@@ -337,6 +393,13 @@ static int ps5169_probe(struct i2c_client *client)
 		goto err_switch_unregister;
 	}
 
+	/* Power down when idle until a Type-C orientation/mode is active */
+	mutex_lock(&ps->lock);
+	if (ps->orientation == TYPEC_ORIENTATION_NONE ||
+	    ps->mode == TYPEC_STATE_SAFE)
+		ps5169_power_off(ps);
+	mutex_unlock(&ps->lock);
+
 	return 0;
 
 err_switch_unregister:
@@ -346,10 +409,7 @@ err_mux_put:
 err_switch_put:
 	typec_switch_put(ps->typec_switch);
 err_disable_regs:
-	if (ps->vdd18_supply)
-		regulator_disable(ps->vdd18_supply);
-	if (ps->vdd33_supply)
-		regulator_disable(ps->vdd33_supply);
+	ps5169_power_off(ps);
 
 	return ret;
 }
@@ -362,10 +422,9 @@ static void ps5169_remove(struct i2c_client *client)
 	typec_switch_unregister(ps->sw);
 	typec_mux_put(ps->typec_mux);
 	typec_switch_put(ps->typec_switch);
-	if (ps->vdd18_supply)
-		regulator_disable(ps->vdd18_supply);
-	if (ps->vdd33_supply)
-		regulator_disable(ps->vdd33_supply);
+	mutex_lock(&ps->lock);
+	ps5169_power_off(ps);
+	mutex_unlock(&ps->lock);
 }
 
 static const struct i2c_device_id ps5169_id[] = {

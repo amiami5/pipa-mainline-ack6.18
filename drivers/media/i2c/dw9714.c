@@ -5,6 +5,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <media/v4l2-ctrls.h>
@@ -37,6 +38,8 @@
 struct dw9714_device {
 	struct v4l2_ctrl_handler ctrls_vcm;
 	struct v4l2_subdev sd;
+	struct mutex power_lock;
+	bool powered;
 	u16 current_val;
 	struct regulator *vcc;
 	struct regulator *vio;
@@ -81,11 +84,34 @@ static int dw9714_t_focus_vcm(struct dw9714_device *dw9714_dev, u16 val)
 static int dw9714_set_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct dw9714_device *dev_vcm = to_dw9714_vcm(ctrl);
+	int ret = 0;
 
-	if (ctrl->id == V4L2_CID_FOCUS_ABSOLUTE)
-		return dw9714_t_focus_vcm(dev_vcm, ctrl->val);
+	if (ctrl->id != V4L2_CID_FOCUS_ABSOLUTE)
+		return -EINVAL;
 
-	return -EINVAL;
+	mutex_lock(&dev_vcm->power_lock);
+	if (ctrl->val == 0) {
+		if (dev_vcm->powered) {
+			dev_vcm->powered = false;
+			pm_runtime_put_sync(dev_vcm->sd.dev);
+		}
+		dev_vcm->current_val = 0;
+		mutex_unlock(&dev_vcm->power_lock);
+		return 0;
+	}
+
+	if (!dev_vcm->powered) {
+		ret = pm_runtime_resume_and_get(dev_vcm->sd.dev);
+		if (ret < 0) {
+			mutex_unlock(&dev_vcm->power_lock);
+			return ret;
+		}
+		dev_vcm->powered = true;
+	}
+
+	ret = dw9714_t_focus_vcm(dev_vcm, ctrl->val);
+	mutex_unlock(&dev_vcm->power_lock);
+	return ret;
 }
 
 static const struct v4l2_ctrl_ops dw9714_vcm_ctrl_ops = {
@@ -94,12 +120,24 @@ static const struct v4l2_ctrl_ops dw9714_vcm_ctrl_ops = {
 
 static int dw9714_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 {
-	return pm_runtime_resume_and_get(sd->dev);
+	/* Power on lazily in dw9714_set_ctrl() when focus > 0 is requested,
+	 * so persistent subdev opens (e.g. libcamera CameraLens) do not keep
+	 * VCM regulators enabled while the camera is idle.
+	 */
+	return 0;
 }
 
 static int dw9714_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 {
-	pm_runtime_put(sd->dev);
+	struct dw9714_device *dev_vcm = sd_to_dw9714_vcm(sd);
+
+	mutex_lock(&dev_vcm->power_lock);
+	if (dev_vcm->powered) {
+		dev_vcm->powered = false;
+		pm_runtime_put(sd->dev);
+	}
+	dev_vcm->current_val = 0;
+	mutex_unlock(&dev_vcm->power_lock);
 
 	return 0;
 }
@@ -189,6 +227,8 @@ static int dw9714_probe(struct i2c_client *client)
 				  GFP_KERNEL);
 	if (!dw9714_dev)
 		return -ENOMEM;
+
+	mutex_init(&dw9714_dev->power_lock);
 
 	dw9714_dev->vcc = devm_regulator_get(&client->dev, "vcc");
 	if (IS_ERR(dw9714_dev->vcc))
