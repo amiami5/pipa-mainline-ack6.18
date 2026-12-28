@@ -128,7 +128,6 @@ struct qcom_geni_serial_port {
 	dma_addr_t tx_dma_addr;
 	dma_addr_t rx_dma_addr;
 	bool setup;
-	bool resumed;
 	bool clk_on;
 	unsigned long poll_timeout_us;
 	unsigned long clk_rate;
@@ -151,7 +150,8 @@ static const struct uart_ops qcom_geni_console_pops;
 static const struct uart_ops qcom_geni_uart_pops;
 static struct uart_driver qcom_geni_console_driver;
 static struct uart_driver qcom_geni_uart_driver;
-static struct qcom_geni_serial_port *qcom_geni_uart0_port;
+
+#define MSM_GENI_SERIAL_TIOCFAULT	0x54EC
 
 static void qcom_geni_serial_stop_tx_dma(struct uart_port *uport);
 static void __qcom_geni_serial_cancel_tx_cmd(struct uart_port *uport);
@@ -1166,8 +1166,60 @@ static int setup_fifos(struct qcom_geni_serial_port *port)
 }
 
 
+static void qcom_geni_serial_dump_diag(struct uart_port *uport,
+				       const char *reason)
+{
+	struct qcom_geni_serial_port *port = to_dev_port(uport);
+	struct tty_port *tport = &uport->state->port;
+	unsigned long flags;
+
+	uart_port_lock_irqsave(uport, &flags);
+	if (port->clk_on && !uport->suspended && uport->membase) {
+		u32 ios = readl(uport->membase + SE_GENI_IOS);
+		u32 geni_st = readl(uport->membase + SE_GENI_STATUS);
+		u32 tx_fifo = readl(uport->membase + SE_GENI_TX_FIFO_STATUS);
+		u32 rx_fifo = readl(uport->membase + SE_GENI_RX_FIFO_STATUS);
+		u32 dma_tx = readl(uport->membase + SE_DMA_TX_IRQ_STAT);
+		u32 dma_rx = readl(uport->membase + SE_DMA_RX_IRQ_STAT);
+		u32 rfr = readl(uport->membase + SE_UART_MANUAL_RFR);
+		u32 tx_cfg = readl(uport->membase + SE_UART_TX_TRANS_CFG);
+		u32 m_en = readl(uport->membase + SE_GENI_M_IRQ_EN);
+		u32 s_en = readl(uport->membase + SE_GENI_S_IRQ_EN);
+
+		dev_warn(uport->dev,
+			 "bt diag(%s): ios=0x%x(cts=%d) st=0x%x tx_fifo=0x%x rx_fifo=0x%x dma_tx=0x%x dma_rx=0x%x rfr=0x%x tx_cfg=0x%x m_en=0x%x s_en=0x%x tx_dma=%d tx_rem=%u xmit=%u rx_dma=%d rx=%u tx=%u par=%u brk=%u ovr=%u\n",
+			 reason, ios, !(ios & IO2_DATA_IN), geni_st, tx_fifo,
+			 rx_fifo, dma_tx, dma_rx, rfr, tx_cfg, m_en, s_en,
+			 !!port->tx_dma_addr, port->tx_remaining,
+			 kfifo_len(&tport->xmit_fifo), !!port->rx_dma_addr,
+			 uport->icount.rx, uport->icount.tx,
+			 uport->icount.parity, uport->icount.brk,
+			 uport->icount.overrun);
+	} else {
+		dev_warn(uport->dev,
+			 "bt diag(%s): suspended=%d clk_on=%d setup=%d tx_dma=%d rx_dma=%d xmit=%u rx=%u tx=%u\n",
+			 reason, uport->suspended, port->clk_on, port->setup,
+			 !!port->tx_dma_addr, !!port->rx_dma_addr,
+			 kfifo_len(&tport->xmit_fifo), uport->icount.rx,
+			 uport->icount.tx);
+	}
+	uart_port_unlock_irqrestore(uport, flags);
+}
+
+static int qcom_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
+				  unsigned long arg)
+{
+	if (cmd == MSM_GENI_SERIAL_TIOCFAULT)
+		qcom_geni_serial_dump_diag(uport, "tiocfault");
+
+	return -ENOIOCTLCMD;
+}
+
 static void qcom_geni_serial_shutdown(struct uart_port *uport)
 {
+	if (!uart_console(uport) && !uport->suspended)
+		qcom_geni_serial_dump_diag(uport, "shutdown");
+
 	disable_irq(uport->irq);
 
 	uart_port_lock_irq(uport);
@@ -1248,21 +1300,6 @@ static int qcom_geni_serial_startup(struct uart_port *uport)
 	int ret;
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	struct tty_port *tport = &uport->state->port;
-
-	if (port->resumed) {
-		u32 dma_en = readl(uport->membase + SE_GENI_DMA_MODE_EN);
-		u32 m_en = readl(uport->membase + SE_GENI_M_IRQ_EN);
-		u32 s_en = readl(uport->membase + SE_GENI_S_IRQ_EN);
-
-		if ((port->dev_data->mode == GENI_SE_DMA &&
-		     !(dma_en & GENI_DMA_MODE_EN)) || !m_en || !s_en) {
-			dev_warn(uport->dev,
-				 "GENI context lost across suspend (dma_en=0x%x m_en=0x%x s_en=0x%x ios=0x%x)\n",
-				 dma_en, m_en, s_en,
-				 readl(uport->membase + SE_GENI_IOS));
-		}
-		port->resumed = false;
-	}
 
 	if (!port->setup) {
 		ret = qcom_geni_serial_port_setup(uport);
@@ -1757,6 +1794,7 @@ static const struct uart_ops qcom_geni_uart_pops = {
 	.type = qcom_geni_serial_get_type,
 	.set_mctrl = qcom_geni_serial_set_mctrl,
 	.get_mctrl = qcom_geni_serial_get_mctrl,
+	.ioctl = qcom_geni_serial_ioctl,
 	.pm = qcom_geni_serial_pm,
 };
 
@@ -1876,9 +1914,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 		}
 	}
 
-	if (!data->console && uport->line == 0)
-		qcom_geni_uart0_port = port;
-
 	return 0;
 }
 
@@ -1887,9 +1922,6 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 	struct qcom_geni_serial_port *port = platform_get_drvdata(pdev);
 	struct uart_port *uport = &port->uport;
 	struct uart_driver *drv = port->private_data.drv;
-
-	if (qcom_geni_uart0_port == port)
-		qcom_geni_uart0_port = NULL;
 
 	dev_pm_clear_wake_irq(&pdev->dev);
 	device_init_wakeup(&pdev->dev, false);
@@ -1914,53 +1946,12 @@ static int qcom_geni_serial_suspend(struct device *dev)
 	return uart_suspend_port(private_data->drv, uport);
 }
 
-void qcom_geni_serial_dump_uart0_state(void);
-void qcom_geni_serial_dump_uart0_state(void)
-{
-	struct qcom_geni_serial_port *port = qcom_geni_uart0_port;
-	struct uart_port *uport;
-	unsigned long flags;
-
-	if (!port)
-		return;
-
-	uport = &port->uport;
-	uart_port_lock_irqsave(uport, &flags);
-	if (port->clk_on && !uport->suspended && uport->membase) {
-		u32 ios = readl(uport->membase + SE_GENI_IOS);
-		u32 geni_st = readl(uport->membase + SE_GENI_STATUS);
-		u32 dma_en = readl(uport->membase + SE_GENI_DMA_MODE_EN);
-		u32 m_en = readl(uport->membase + SE_GENI_M_IRQ_EN);
-		u32 s_en = readl(uport->membase + SE_GENI_S_IRQ_EN);
-		u32 rfr = readl(uport->membase + SE_UART_MANUAL_RFR);
-
-		dev_info(uport->dev,
-			 "bt-off diag: ios=0x%x(cts=%d) st=0x%x dma_en=0x%x m_en=0x%x s_en=0x%x rfr=0x%x tx_dma=%d tx_rem=%u rx_dma=%d rx=%u tx=%u\n",
-			 ios, !(ios & IO2_DATA_IN), geni_st, dma_en, m_en, s_en,
-			 rfr, !!port->tx_dma_addr, port->tx_remaining,
-			 !!port->rx_dma_addr, uport->icount.rx, uport->icount.tx);
-	} else {
-		dev_info(uport->dev,
-			 "bt-off diag: suspended=%d clk_on=%d setup=%d tx_dma=%d rx_dma=%d rx=%u tx=%u\n",
-			 uport->suspended, port->clk_on, port->setup,
-			 !!port->tx_dma_addr, !!port->rx_dma_addr,
-			 uport->icount.rx, uport->icount.tx);
-	}
-	uart_port_unlock_irqrestore(uport, flags);
-}
-EXPORT_SYMBOL_GPL(qcom_geni_serial_dump_uart0_state);
-
 static int qcom_geni_serial_resume(struct device *dev)
 {
 	int ret;
 	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
 	struct uart_port *uport = &port->uport;
 	struct qcom_geni_private_data *private_data = uport->private_data;
-
-	if (!uart_console(uport) && port->setup) {
-		port->setup = false;
-		port->resumed = true;
-	}
 
 	ret = uart_resume_port(private_data->drv, uport);
 	if (uart_console(uport)) {

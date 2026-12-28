@@ -52,12 +52,6 @@ enum {
 #define DEFAULT_INVALID_VALUE -1
 #define PWR_SRC_INIT_STATE_IDX 0
 
-#ifdef CONFIG_SERIAL_QCOM_GENI
-extern void qcom_geni_serial_dump_uart0_state(void);
-#else
-static inline void qcom_geni_serial_dump_uart0_state(void) {}
-#endif
-
 static bool bt_reset_requested;
 static bool bt_debug_requested;
 
@@ -1181,8 +1175,6 @@ static long bt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		pwr_cntrl = (int)arg;
 		BT_PWR_ERR("BT_CMD_PWR_CTRL pwr_cntrl:%d", pwr_cntrl);
 		if (pwr_state != pwr_cntrl) {
-			if (pwr_cntrl == 0)
-				qcom_geni_serial_dump_uart0_state();
 			ret = bluetooth_power(pwr_cntrl);
 			if (!ret)
 				pwr_state = pwr_cntrl;
