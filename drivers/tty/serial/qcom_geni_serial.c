@@ -128,7 +128,6 @@ struct qcom_geni_serial_port {
 	dma_addr_t tx_dma_addr;
 	dma_addr_t rx_dma_addr;
 	bool setup;
-	bool clk_on;
 	unsigned long poll_timeout_us;
 	unsigned long clk_rate;
 	void *rx_buf;
@@ -150,8 +149,6 @@ static const struct uart_ops qcom_geni_console_pops;
 static const struct uart_ops qcom_geni_uart_pops;
 static struct uart_driver qcom_geni_console_driver;
 static struct uart_driver qcom_geni_uart_driver;
-
-#define MSM_GENI_SERIAL_TIOCFAULT	0x54EC
 
 static void qcom_geni_serial_stop_tx_dma(struct uart_port *uport);
 static void __qcom_geni_serial_cancel_tx_cmd(struct uart_port *uport);
@@ -1166,60 +1163,8 @@ static int setup_fifos(struct qcom_geni_serial_port *port)
 }
 
 
-static void qcom_geni_serial_dump_diag(struct uart_port *uport,
-				       const char *reason)
-{
-	struct qcom_geni_serial_port *port = to_dev_port(uport);
-	struct tty_port *tport = &uport->state->port;
-	unsigned long flags;
-
-	uart_port_lock_irqsave(uport, &flags);
-	if (port->clk_on && !uport->suspended && uport->membase) {
-		u32 ios = readl(uport->membase + SE_GENI_IOS);
-		u32 geni_st = readl(uport->membase + SE_GENI_STATUS);
-		u32 tx_fifo = readl(uport->membase + SE_GENI_TX_FIFO_STATUS);
-		u32 rx_fifo = readl(uport->membase + SE_GENI_RX_FIFO_STATUS);
-		u32 dma_tx = readl(uport->membase + SE_DMA_TX_IRQ_STAT);
-		u32 dma_rx = readl(uport->membase + SE_DMA_RX_IRQ_STAT);
-		u32 rfr = readl(uport->membase + SE_UART_MANUAL_RFR);
-		u32 tx_cfg = readl(uport->membase + SE_UART_TX_TRANS_CFG);
-		u32 m_en = readl(uport->membase + SE_GENI_M_IRQ_EN);
-		u32 s_en = readl(uport->membase + SE_GENI_S_IRQ_EN);
-
-		dev_warn(uport->dev,
-			 "bt diag(%s): ios=0x%x(cts=%d) st=0x%x tx_fifo=0x%x rx_fifo=0x%x dma_tx=0x%x dma_rx=0x%x rfr=0x%x tx_cfg=0x%x m_en=0x%x s_en=0x%x tx_dma=%d tx_rem=%u xmit=%u rx_dma=%d rx=%u tx=%u par=%u brk=%u ovr=%u\n",
-			 reason, ios, !(ios & IO2_DATA_IN), geni_st, tx_fifo,
-			 rx_fifo, dma_tx, dma_rx, rfr, tx_cfg, m_en, s_en,
-			 !!port->tx_dma_addr, port->tx_remaining,
-			 kfifo_len(&tport->xmit_fifo), !!port->rx_dma_addr,
-			 uport->icount.rx, uport->icount.tx,
-			 uport->icount.parity, uport->icount.brk,
-			 uport->icount.overrun);
-	} else {
-		dev_warn(uport->dev,
-			 "bt diag(%s): suspended=%d clk_on=%d setup=%d tx_dma=%d rx_dma=%d xmit=%u rx=%u tx=%u\n",
-			 reason, uport->suspended, port->clk_on, port->setup,
-			 !!port->tx_dma_addr, !!port->rx_dma_addr,
-			 kfifo_len(&tport->xmit_fifo), uport->icount.rx,
-			 uport->icount.tx);
-	}
-	uart_port_unlock_irqrestore(uport, flags);
-}
-
-static int qcom_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
-				  unsigned long arg)
-{
-	if (cmd == MSM_GENI_SERIAL_TIOCFAULT)
-		qcom_geni_serial_dump_diag(uport, "tiocfault");
-
-	return -ENOIOCTLCMD;
-}
-
 static void qcom_geni_serial_shutdown(struct uart_port *uport)
 {
-	if (!uart_console(uport) && !uport->suspended)
-		qcom_geni_serial_dump_diag(uport, "shutdown");
-
 	disable_irq(uport->irq);
 
 	uart_port_lock_irq(uport);
@@ -1437,10 +1382,13 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 		stop_bit_len = TX_STOP_BIT_LEN_1;
 
 	/* flow control, clear the CTS_MASK bit if using flow control. */
-	if (termios->c_cflag & CRTSCTS)
+	if (termios->c_cflag & CRTSCTS) {
 		tx_trans_cfg &= ~UART_CTS_MASK;
-	else
+		uport->status |= UPSTAT_AUTOCTS;
+	} else {
 		tx_trans_cfg |= UART_CTS_MASK;
+		uport->status &= ~UPSTAT_AUTOCTS;
+	}
 
 	if (baud) {
 		uart_update_timeout(uport, termios->c_cflag, baud);
@@ -1665,7 +1613,6 @@ static int geni_serial_resources_on(struct uart_port *uport)
 	if (port->clk_rate)
 		dev_pm_opp_set_rate(uport->dev, port->clk_rate);
 
-	port->clk_on = true;
 	return 0;
 }
 
@@ -1674,7 +1621,6 @@ static int geni_serial_resources_off(struct uart_port *uport)
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	int ret;
 
-	port->clk_on = false;
 	dev_pm_opp_set_rate(uport->dev, 0);
 	ret = geni_se_resources_off(&port->se);
 	if (ret)
@@ -1794,7 +1740,6 @@ static const struct uart_ops qcom_geni_uart_pops = {
 	.type = qcom_geni_serial_get_type,
 	.set_mctrl = qcom_geni_serial_set_mctrl,
 	.get_mctrl = qcom_geni_serial_get_mctrl,
-	.ioctl = qcom_geni_serial_ioctl,
 	.pm = qcom_geni_serial_pm,
 };
 
