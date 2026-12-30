@@ -176,6 +176,9 @@
 };
 
 &cci1_i2c1 {
+	/* HI846 supports up to 400 kHz Fast Mode; 1 MHz causes CCI queue timeouts */
+	clock-frequency = <400000>;
+
 	camera_front: camera@20 {
 		compatible = "hynix,hi846";
 		reg = <0x20>;
