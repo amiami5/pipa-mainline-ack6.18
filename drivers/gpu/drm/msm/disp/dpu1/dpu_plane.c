@@ -705,9 +705,10 @@ static int dpu_plane_check_inline_rotation(struct dpu_plane *pdpu,
 		return -EINVAL;
 	}
 
-	if (drm_rect_width(&src) > sblk->rotation_cfg->rot_maxheight) {
+	if (drm_rect_height(&src) > sblk->rotation_cfg->rot_maxheight) {
 		DPU_DEBUG_PLANE(pdpu, "invalid height for inline rot:%d max:%d\n",
-				src.y2, sblk->rotation_cfg->rot_maxheight);
+				drm_rect_height(&src),
+				sblk->rotation_cfg->rot_maxheight);
 		return -EINVAL;
 	}
 
@@ -758,6 +759,15 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
 
 	pipe_cfg->rotation = drm_rotation_simplify(new_plane_state->rotation,
 						   supported_rotations);
+
+	if (pipe_cfg->rotation & DRM_MODE_ROTATE_90) {
+		/*
+		 * DRM framework expects rotation flag in counter-clockwise
+		 * direction and the HW expects in clockwise direction.
+		 * Flip the reflect flags to match with HW.
+		 */
+		pipe_cfg->rotation ^= (DRM_MODE_REFLECT_X | DRM_MODE_REFLECT_Y);
+	}
 
 	min_src_size = MSM_FORMAT_IS_YUV(fmt) ? 2 : 1;
 
