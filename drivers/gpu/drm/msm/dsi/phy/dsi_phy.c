@@ -707,8 +707,10 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 		}
 	}
 
+	phy->clk_provider_registering = true;
 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get,
 				     phy->provided_clocks);
+	phy->clk_provider_registering = false;
 	pm_runtime_put_sync(dev);
 	if (ret)
 		return dev_err_probe(dev, ret,
