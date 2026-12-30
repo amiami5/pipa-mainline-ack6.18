@@ -109,8 +109,8 @@ static bool dpu_kms_try_refresh_commit(struct msm_kms *kms,
 		    old->adjusted_mode.flags != new->adjusted_mode.flags)
 			return false;
 		target = crtc;
-		DRM_INFO("pipa-dfps-check: %d->%d planes=%#x->%#x\n",
-			 from, to, old->plane_mask, new->plane_mask);
+		DRM_DEBUG_ATOMIC("pipa-dfps-check: %d->%d planes=%#x->%#x\n",
+				 from, to, old->plane_mask, new->plane_mask);
 	}
 	if (!target)
 		return false;
