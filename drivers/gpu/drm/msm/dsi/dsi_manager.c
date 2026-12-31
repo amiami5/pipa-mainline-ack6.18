@@ -648,11 +648,11 @@ static int dsi_mgr_pipa_scan_sync(unsigned int rate)
 		}
 	}
 done:
-	pr_info("pipa-dfps: scan sync %u B3=%02x B2=%02x %s %s batch=%u\n",
-		rate, commands[2][1], commands[3][1],
-		msg.flags & MIPI_DSI_MSG_USE_LPM ? "LP" : "HS",
-		READ_ONCE(pipa_dfps_scan_before) ? "before" : "after",
-		READ_ONCE(pipa_dfps_scan_batch));
+	pr_debug("pipa-dfps: scan sync %u B3=%02x B2=%02x %s %s batch=%u\n",
+		 rate, commands[2][1], commands[3][1],
+		 msg.flags & MIPI_DSI_MSG_USE_LPM ? "LP" : "HS",
+		 READ_ONCE(pipa_dfps_scan_before) ? "before" : "after",
+		 READ_ONCE(pipa_dfps_scan_batch));
 	return 0;
 }
 
@@ -666,7 +666,7 @@ void msm_dsi_manager_post_refresh_kickoff(void)
 
 		if (!dsi_mgr_pipa_scan_sync(rate)) {
 			pipa_pending_scan_rate = 0;
-			pr_info("pipa-dfps: post-kickoff scan %u before DB release\n", rate);
+			pr_debug("pipa-dfps: post-kickoff scan %u before DB release\n", rate);
 		}
 	}
 }

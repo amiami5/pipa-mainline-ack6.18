@@ -1316,8 +1316,8 @@ int dpu_encoder_pipa_wait_active(struct drm_encoder *encoder,
 		if (line < 0)
 			return line;
 		if (line > first && line < last) {
-			DRM_INFO("pipa-dfps: active window line=%d range=%u..%u polls=%d\n",
-				line, first, last, retry);
+			DRM_DEBUG_KMS("pipa-dfps: active window line=%d range=%u..%u polls=%d\n",
+				      line, first, last, retry);
 			return 0;
 		}
 		usleep_range(200, 300);

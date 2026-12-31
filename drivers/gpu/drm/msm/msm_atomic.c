@@ -207,7 +207,16 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_state *state)
 	if (ret)
 		return ret;
 
-	return drm_atomic_helper_check(dev, state);
+	ret = drm_atomic_helper_check(dev, state);
+	if (ret)
+		return ret;
+
+	if (!state->allow_modeset && kms && kms->funcs &&
+	    kms->funcs->try_refresh_commit &&
+	    kms->funcs->try_refresh_commit(kms, state))
+		state->allow_modeset = true;
+
+	return 0;
 }
 
 void msm_atomic_commit_tail(struct drm_atomic_state *state)
