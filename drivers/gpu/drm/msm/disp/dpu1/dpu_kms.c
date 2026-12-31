@@ -156,8 +156,8 @@ static void dpu_kms_arm_refresh_commit(struct msm_kms *kms,
 			from == 90 || from == 144 || to == 90 || to == 144)))
 			return;
 		dpu_encoder_refresh_timing(conn->best_encoder, crtc->state, conn);
-		DRM_INFO("pipa-dfps: in-place %u Hz, arm immediately before kickoff\n",
-			 drm_mode_vrefresh(&crtc->state->adjusted_mode));
+		DRM_DEBUG_KMS("pipa-dfps: in-place %u Hz, arm immediately before kickoff\n",
+			      drm_mode_vrefresh(&crtc->state->adjusted_mode));
 	}
 #endif
 }

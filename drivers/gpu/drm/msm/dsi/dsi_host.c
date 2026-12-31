@@ -2322,7 +2322,7 @@ int msm_dsi_host_pipa_scan_batch(struct mipi_dsi_host *host,
 			sched_saved[1]);
 		/* Restore normal command scheduling before releasing host locks. */
 		wmb();
-		pr_info("pipa-dfps: scheduled scan line=%u result=%d\n", line, ret);
+		pr_debug("pipa-dfps: scheduled scan line=%u result=%d\n", line, ret);
 	}
 	if (ret >= 0)
 		ret = ret == sizeof(descriptors) ? 0 : -EIO;
@@ -2782,8 +2782,8 @@ int msm_dsi_host_refresh_timing_pair(struct mipi_dsi_host *host,
 	}
 	/* Complete both flush writes before releasing command locks. */
 	wmb();
-	pr_info("pipa-dfps: paired timing arm %u Hz total=%#x\n",
-		drm_mode_vrefresh(mode), total);
+	pr_debug("pipa-dfps: paired timing arm %u Hz total=%#x\n",
+		 drm_mode_vrefresh(mode), total);
 unlock:
 	mutex_unlock(&hosts[1]->cmd_mutex);
 	mutex_unlock(&hosts[0]->cmd_mutex);
