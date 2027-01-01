@@ -1095,6 +1095,44 @@ static int pipa_batt_min_temp_mc(struct pipa_fg *fg, int *min_mc)
 	return 0;
 }
 
+/*
+ * Stock 4.19 pipa JEITA float-voltage ranges (M82_sunwoda_8840mah):
+ *   <= 15.0C       -> 4.44 V (0x1070 = 84)
+ *   15.1 .. 48.0C  -> 4.46 V (0x1070 = 86)
+ *   >  48.0C       -> 4.10 V (0x1070 = 50)
+ * Bootloader defaults 0x1070 to 88 (4.48 V); clamp to stock JEITA FV.
+ */
+static void pipa_apply_jeita_fv(struct pipa_fg *fg)
+{
+	int main_temp, slave_temp, min_temp, max_temp, ret;
+	unsigned int target_fv, cur_fv;
+
+	ret = iio_read_channel_processed(fg->batt_therm, &main_temp);
+	if (ret < 0)
+		return;
+	ret = iio_read_channel_processed(fg->slave_therm, &slave_temp);
+	if (ret < 0)
+		return;
+	min_temp = min(main_temp, slave_temp);
+	max_temp = max(main_temp, slave_temp);
+
+	if (max_temp > 48000)
+		target_fv = 50; /* 4.10 V */
+	else if (min_temp <= 15000)
+		target_fv = 84; /* 4.44 V */
+	else
+		target_fv = 86; /* 4.46 V */
+
+	ret = regmap_read(fg->regmap, 0x1070, &cur_fv);
+	if (ret || cur_fv == target_fv)
+		return;
+	ret = regmap_write(fg->regmap, 0x1070, target_fv);
+	if (!ret)
+		dev_info(fg->dev, "JEITA FV updated: %u -> %u mV (temp=%d/%dmC)\n",
+			 3600 + cur_fv * 10, 3600 + target_fv * 10,
+			 main_temp, slave_temp);
+}
+
 static unsigned int pipa_policy_target(struct pipa_fg *fg, unsigned int *fcc_out)
 {
 	int contract_uv = 5000000, min_temp = 0;
@@ -2361,6 +2399,7 @@ static void pipa_fg_poll(struct work_struct *work)
 {
 	struct pipa_fg *fg = container_of(to_delayed_work(work), struct pipa_fg, work);
 
+	pipa_apply_jeita_fv(fg);
 	pipa_quick_charge_notify(fg);
 	power_supply_changed(fg->psy);
 	power_supply_changed(fg->usb);
@@ -2577,6 +2616,7 @@ static int pipa_fg_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, ret, "USB plugin IRQ unavailable\n");
 	device_init_wakeup(&pdev->dev, true);
 	enable_irq_wake(irq);
+	pipa_apply_jeita_fv(fg);
 	queue_delayed_work(system_freezable_wq, &fg->work,
 			   msecs_to_jiffies(5000));
 	schedule_delayed_work(&fg->policy_work, msecs_to_jiffies(10000));
