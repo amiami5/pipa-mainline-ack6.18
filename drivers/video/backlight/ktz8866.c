@@ -196,12 +196,21 @@ static int ktz8866_probe(struct i2c_client *client)
 	if (IS_ERR(ktz->regmap))
 		return dev_err_probe(&client->dev, PTR_ERR(ktz->regmap), "failed to init regmap\n");
 
-	ret = devm_regulator_get_enable(&client->dev, "vddpos");
-	if (ret)
-		return dev_err_probe(&client->dev, ret, "get regulator vddpos failed\n");
-	ret = devm_regulator_get_enable(&client->dev, "vddneg");
-	if (ret)
-		return dev_err_probe(&client->dev, ret, "get regulator vddneg failed\n");
+	/*
+	 * On pipa, the NT36532 panel driver owns enp/enn (bl_vddpos_5p5 /
+	 * bl_vddneg_5p5) and toggles them across screen off/on (retaining them
+	 * only when touch gesture wake is armed). Holding permanent references
+	 * here prevents the +/-5.5V LCD bias regulators from ever turning off
+	 * during screen off / suspend.
+	 */
+	if (!ktz->pipa) {
+		ret = devm_regulator_get_enable(&client->dev, "vddpos");
+		if (ret)
+			return dev_err_probe(&client->dev, ret, "get regulator vddpos failed\n");
+		ret = devm_regulator_get_enable(&client->dev, "vddneg");
+		if (ret)
+			return dev_err_probe(&client->dev, ret, "get regulator vddneg failed\n");
+	}
 
 	ktz->enable_gpio = devm_gpiod_get_optional(&client->dev, "enable", GPIOD_OUT_HIGH);
 	if (IS_ERR(ktz->enable_gpio))
