@@ -50,7 +50,7 @@ struct pipa_fg {
 	struct wakeup_source *policy_ws;
 	struct device *dev;
 	atomic_t attach_seq;
-	unsigned int policy_seq, retry_seq, retries, ramp_count;
+	unsigned int policy_seq, retry_seq, retries, ramp_count, policy_icl, policy_fcc;
 	unsigned int transient_errors, fault_recoveries, cooldown_polls;
 	unsigned int non_eligible_polls;
 	unsigned int policy_saved[4];
@@ -329,7 +329,12 @@ static int pipa_icl_trial_check_mode(struct pipa_fg *fg, bool pd)
 	ret = regmap_read(fg->regmap, 0x100d, &value);
 	if (ret)
 		return ret;
-	if (value & GENMASK(5, 0)) {
+	/*
+	 * Allow soft-cool (BIT(4), <=15C) and apply stock 4.19 JEITA ranges
+	 * (fg-gen4-batterydata-pipa-sunwoda-8840mah.dtsi) via ADC5 temperature.
+	 * Hard cold/overheat and soft warm remain blocked.
+	 */
+	if (value & (GENMASK(5, 0) & ~BIT(4))) {
 		dev_warn_ratelimited(fg->psy->dev.parent, "DCP check JEITA=%#x\n", value);
 		return -ERANGE;
 	}
@@ -347,8 +352,8 @@ static int pipa_icl_trial_check_mode(struct pipa_fg *fg, bool pd)
 	ret = iio_read_channel_processed(fg->slave_therm, &slave_temp);
 	if (ret < 0)
 		return ret;
-	/* ADC5 temperatures are milli-Celsius; narrower than OEM JEITA. */
-	if (min(main_temp, slave_temp) < 5000 ||
+	/* ADC5 temperatures are milli-Celsius; follow stock 4.19 >0C cold floor. */
+	if (min(main_temp, slave_temp) <= 0 ||
 	    max(main_temp, slave_temp) > 43000) {
 		dev_warn_ratelimited(fg->psy->dev.parent,
 			"DCP check temperatures=%d/%dmC\n", main_temp, slave_temp);
@@ -1076,17 +1081,31 @@ static int pipa_policy_restore(struct pipa_fg *fg)
 	return error;
 }
 
-static unsigned int pipa_policy_target(struct pipa_fg *fg)
+static int pipa_batt_min_temp_mc(struct pipa_fg *fg, int *min_mc)
 {
-	int contract_uv = 5000000;
+	int main_temp, slave_temp, ret;
+
+	ret = iio_read_channel_processed(fg->batt_therm, &main_temp);
+	if (ret < 0)
+		return ret;
+	ret = iio_read_channel_processed(fg->slave_therm, &slave_temp);
+	if (ret < 0)
+		return ret;
+	*min_mc = min(main_temp, slave_temp);
+	return 0;
+}
+
+static unsigned int pipa_policy_target(struct pipa_fg *fg, unsigned int *fcc_out)
+{
+	int contract_uv = 5000000, min_temp = 0;
 	bool is_pd = fg->tcpm_owned && !pipa_pd_contract_check(&contract_uv);
-	unsigned int target;
+	unsigned int target, fcc;
 
 	if (fg->ramp_count < 5)
-		return 15;
-	if (!fg->tcpm_owned && fg->dcp_limit_ma != 1500)
-		return 20;
-	if (fg->ramp_count < 10)
+		target = 15;
+	else if (!fg->tcpm_owned && fg->dcp_limit_ma != 1500)
+		target = 20;
+	else if (fg->ramp_count < 10)
 		target = is_pd ? 30 : 25;
 	else if (fg->ramp_count < 15)
 		target = is_pd ? 45 : 30;
@@ -1101,13 +1120,32 @@ static unsigned int pipa_policy_target(struct pipa_fg *fg)
 		if (typec_ua >= 1500000)
 			target = min(target, (unsigned int)(typec_ua / 50000));
 	}
+
+	fcc = target >= 60 ? 100 : (target >= 50 ? 90 : (target >= 40 ? 80 : (target >= 30 ? 60 : 40)));
+
+	/*
+	 * Stock 4.19 pipa JEITA FCC ranges (M82_sunwoda_8840mah):
+	 *   0.1..5.0C  -> FCC 1736mA (cap ICL 1000mA, FCC 1700mA)
+	 *   5.1..10.0C -> FCC 4340mA (cap ICL 2500mA, FCC 4300mA)
+	 *  10.1..15.0C -> FCC 5900mA (full rate)
+	 */
+	if (pipa_batt_min_temp_mc(fg, &min_temp) < 0 || min_temp <= 5000) {
+		target = min(target, 20U);
+		fcc = min(fcc, 34U);
+	} else if (min_temp <= 10000) {
+		target = min(target, 50U);
+		fcc = min(fcc, 86U);
+	}
+
+	if (fcc_out)
+		*fcc_out = fcc;
 	return target;
 }
 
 static void pipa_policy_work(struct work_struct *work)
 {
 	struct pipa_fg *fg = container_of(to_delayed_work(work), struct pipa_fg, policy_work);
-	unsigned int present, type, seq, icl_setting, old_target, target;
+	unsigned int present, type, seq, icl_setting, old_target, target, fcc, old_fcc;
 	bool detect = false;
 	int i, ret;
 
@@ -1210,7 +1248,12 @@ static void pipa_policy_work(struct work_struct *work)
 		fg->policy_active = true;
 		fg->policy_seq = seq;
 		fg->ramp_count = 0;
-		ret = regmap_write(fg->regmap, 0x1370, 15);
+		target = pipa_policy_target(fg, &fcc);
+		fg->policy_icl = target;
+		fg->policy_fcc = fcc;
+		ret = regmap_write(fg->regmap, 0x1370, target);
+		if (!ret && fg->tcpm_owned)
+			ret = regmap_write(fg->regmap, 0x1061, fcc);
 		if (!ret)
 			ret = regmap_update_bits(fg->regmap, 0x1366, BIT(0), BIT(0));
 		if (!ret)
@@ -1223,33 +1266,44 @@ static void pipa_policy_work(struct work_struct *work)
 			pipa_policy_restore(fg);
 			fg->policy_blocked = true;
 		} else {
-			dev_info(fg->dev, "Auto %s 750mA ramp started\n",
-				 fg->tcpm_owned ? "PD" : "DCP");
+			dev_info(fg->dev, "Auto %s %umA ramp started\n",
+				 fg->tcpm_owned ? "PD" : "DCP", target * 50);
 		}
-	} else if (fg->ramp_count < 20) {
-		old_target = pipa_policy_target(fg);
-		fg->ramp_count++;
-		target = pipa_policy_target(fg);
+	} else {
+		/* Detect another owner changing the configuration before updating. */
+		ret = regmap_read(fg->regmap, 0x1370, &icl_setting);
+		if (ret || icl_setting != fg->policy_icl) {
+			pipa_policy_restore(fg);
+			fg->policy_blocked = true;
+			__pm_relax(fg->policy_ws);
+			goto unlock;
+		}
+		old_target = fg->policy_icl;
+		old_fcc = fg->policy_fcc;
+		if (fg->ramp_count < 20)
+			fg->ramp_count++;
+		target = pipa_policy_target(fg, &fcc);
 		ret = 0;
-		if (target != old_target) {
-			ret = regmap_write(fg->regmap, 0x1370, target);
-			if (!ret && fg->tcpm_owned) {
-				unsigned int fcc = target >= 60 ? 100 : (target >= 50 ? 90 : (target >= 40 ? 80 : (target >= 30 ? 60 : 40)));
-				regmap_write(fg->regmap, 0x1061, fcc);
-			}
+		if (target != old_target || (fg->tcpm_owned && fcc != old_fcc)) {
+			if (target != old_target)
+				ret = regmap_write(fg->regmap, 0x1370, target);
+			if (!ret && fg->tcpm_owned && fcc != old_fcc)
+				ret = regmap_write(fg->regmap, 0x1061, fcc);
 		}
 		if (ret || seq != atomic_read(&fg->attach_seq)) {
 			pipa_policy_restore(fg);
 			fg->policy_blocked = true;
-		} else if (target != old_target) {
-			dev_info(fg->dev, "Auto %s limit=%umA applied\n",
-				 fg->tcpm_owned ? "PD" : "DCP", target * 50);
+		} else if (target != old_target || (fg->tcpm_owned && fcc != old_fcc)) {
+			fg->policy_icl = target;
+			fg->policy_fcc = fcc;
+			dev_info(fg->dev, "Auto %s limit=%umA fcc=%umA applied\n",
+				 fg->tcpm_owned ? "PD" : "DCP", target * 50, fcc * 50);
 		}
 	}
-	/* Detect another owner changing the configuration; don't fight it. */
+	/* Verify final register state matches what we programmed. */
 	if (fg->policy_active) {
 		ret = regmap_read(fg->regmap, 0x1370, &icl_setting);
-		if (ret || icl_setting != pipa_policy_target(fg)) {
+		if (ret || icl_setting != fg->policy_icl) {
 			pipa_policy_restore(fg);
 			fg->policy_blocked = true;
 			__pm_relax(fg->policy_ws);
@@ -1317,7 +1371,7 @@ static ssize_t auto_pd_show(struct device *dev, struct device_attribute *attr,
 	len = sysfs_emit(buf, "enabled=%d active=%d blocked=%d limit_ma=%u\n",
 		fg->auto_pd_enabled, fg->tcpm_owned && fg->policy_active,
 		fg->tcpm_owned && fg->policy_blocked,
-		fg->tcpm_owned && fg->policy_active ? pipa_policy_target(fg) * 50 : 500);
+		fg->tcpm_owned && fg->policy_active ? fg->policy_icl * 50 : 500);
 	mutex_unlock(&fg->apsd_lock);
 	return len;
 }
