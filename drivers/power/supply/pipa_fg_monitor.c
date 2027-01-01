@@ -352,9 +352,9 @@ static int pipa_icl_trial_check_mode(struct pipa_fg *fg, bool pd)
 	ret = iio_read_channel_processed(fg->slave_therm, &slave_temp);
 	if (ret < 0)
 		return ret;
-	/* ADC5 temperatures are milli-Celsius; follow stock 4.19 >0C cold floor. */
+	/* ADC5 temperatures are milli-Celsius; follow stock 4.19 >0C..48C bounds. */
 	if (min(main_temp, slave_temp) <= 0 ||
-	    max(main_temp, slave_temp) > 43000) {
+	    max(main_temp, slave_temp) > 48000) {
 		dev_warn_ratelimited(fg->psy->dev.parent,
 			"DCP check temperatures=%d/%dmC\n", main_temp, slave_temp);
 		return -ERANGE;
@@ -365,11 +365,9 @@ static int pipa_icl_trial_check_mode(struct pipa_fg *fg, bool pd)
 	ret = iio_read_channel_processed(fg->chg_temp, &chg_temp);
 	if (ret < 0)
 		return ret;
-	/* Conservative DCP characterization bounds, below downstream's
-	 * 50C connector alert. These do not implement its full thermal policy.
-	 */
-	if (conn_temp < 0 || conn_temp > 45000 ||
-	    chg_temp < 0 || chg_temp > 70000) {
+	/* Hard cutoffs above the stepped thermal throttling band (stock 50C conn). */
+	if (conn_temp < 0 || conn_temp > 50000 ||
+	    chg_temp < 0 || chg_temp > 75000) {
 		dev_warn_ratelimited(fg->dev, "DCP check connector/charger=%d/%dmC\n",
 				     conn_temp, chg_temp);
 		return -ERANGE;
@@ -1081,20 +1079,6 @@ static int pipa_policy_restore(struct pipa_fg *fg)
 	return error;
 }
 
-static int pipa_batt_min_temp_mc(struct pipa_fg *fg, int *min_mc)
-{
-	int main_temp, slave_temp, ret;
-
-	ret = iio_read_channel_processed(fg->batt_therm, &main_temp);
-	if (ret < 0)
-		return ret;
-	ret = iio_read_channel_processed(fg->slave_therm, &slave_temp);
-	if (ret < 0)
-		return ret;
-	*min_mc = min(main_temp, slave_temp);
-	return 0;
-}
-
 /*
  * Stock 4.19 pipa JEITA float-voltage ranges (M82_sunwoda_8840mah):
  *   <= 15.0C       -> 4.44 V (0x1070 = 84)
@@ -1133,9 +1117,52 @@ static void pipa_apply_jeita_fv(struct pipa_fg *fg)
 			 main_temp, slave_temp);
 }
 
+/*
+ * Apply stock 4.19 PM8150B charger defaults once at probe:
+ *  - ITERM = -400 mA (0x106c BIT(0)=1 sample-count mode, 0x1067/0x1068 big-endian)
+ *  - Auto-recharge SoC = 99% (0x107d = DIV_ROUND_CLOSEST(99*255, 100) + 1 = 253)
+ */
+static void pipa_apply_stock_charger_defaults(struct pipa_fg *fg)
+{
+	s16 raw_iterm = (s16)((-400 * 32767) / 10000); /* -1310 = 0xfae2 */
+	int ret;
+
+	ret = regmap_update_bits(fg->regmap, 0x106c, BIT(0), BIT(0));
+	if (!ret)
+		ret = regmap_write(fg->regmap, 0x1067, (raw_iterm >> 8) & 0xff);
+	if (!ret)
+		ret = regmap_write(fg->regmap, 0x1068, raw_iterm & 0xff);
+	if (ret)
+		dev_warn(fg->dev, "Failed to apply stock ITERM (-400mA): %d\n", ret);
+
+	ret = regmap_write(fg->regmap, 0x107d, 253);
+	if (ret)
+		dev_warn(fg->dev, "Failed to apply stock auto-recharge SoC (99%%): %d\n", ret);
+}
+
+static int pipa_read_thermal_temps(struct pipa_fg *fg, int *min_batt,
+				   int *max_batt, int *conn_mc, int *chg_mc)
+{
+	int main_temp, slave_temp, ret;
+
+	ret = iio_read_channel_processed(fg->batt_therm, &main_temp);
+	if (ret < 0)
+		return ret;
+	ret = iio_read_channel_processed(fg->slave_therm, &slave_temp);
+	if (ret < 0)
+		return ret;
+	*min_batt = min(main_temp, slave_temp);
+	*max_batt = max(main_temp, slave_temp);
+	if (conn_mc && iio_read_channel_processed(fg->conn_therm, conn_mc) < 0)
+		*conn_mc = 0;
+	if (chg_mc && iio_read_channel_processed(fg->chg_temp, chg_mc) < 0)
+		*chg_mc = 0;
+	return 0;
+}
+
 static unsigned int pipa_policy_target(struct pipa_fg *fg, unsigned int *fcc_out)
 {
-	int contract_uv = 5000000, min_temp = 0;
+	int contract_uv = 5000000, min_temp = 0, max_temp = 0, conn_temp = 0, chg_temp = 0;
 	bool is_pd = fg->tcpm_owned && !pipa_pd_contract_check(&contract_uv);
 	unsigned int target, fcc;
 
@@ -1162,17 +1189,41 @@ static unsigned int pipa_policy_target(struct pipa_fg *fg, unsigned int *fcc_out
 	fcc = target >= 60 ? 100 : (target >= 50 ? 90 : (target >= 40 ? 80 : (target >= 30 ? 60 : 40)));
 
 	/*
-	 * Stock 4.19 pipa JEITA FCC ranges (M82_sunwoda_8840mah):
+	 * Stock 4.19 pipa JEITA cold ranges (M82_sunwoda_8840mah) and stepped
+	 * high-temperature thermal throttling:
 	 *   0.1..5.0C  -> FCC 1736mA (cap ICL 1000mA, FCC 1700mA)
 	 *   5.1..10.0C -> FCC 4340mA (cap ICL 2500mA, FCC 4300mA)
-	 *  10.1..15.0C -> FCC 5900mA (full rate)
+	 *  10.1..39.0C -> full rate
+	 *  39.1..42.0C -> cap ICL 2000mA, FCC 4000mA
+	 *  42.1..45.0C -> cap ICL 1500mA, FCC 3000mA
+	 *  45.1..48.0C -> cap ICL 1000mA, FCC 2000mA
 	 */
-	if (pipa_batt_min_temp_mc(fg, &min_temp) < 0 || min_temp <= 5000) {
+	if (pipa_read_thermal_temps(fg, &min_temp, &max_temp, &conn_temp, &chg_temp) < 0 ||
+	    min_temp <= 5000) {
 		target = min(target, 20U);
 		fcc = min(fcc, 34U);
 	} else if (min_temp <= 10000) {
 		target = min(target, 50U);
 		fcc = min(fcc, 86U);
+	}
+
+	if (max_temp > 45000) {
+		target = min(target, 20U);
+		fcc = min(fcc, 40U);
+	} else if (max_temp > 42000) {
+		target = min(target, 30U);
+		fcc = min(fcc, 60U);
+	} else if (max_temp > 39000) {
+		target = min(target, 40U);
+		fcc = min(fcc, 80U);
+	}
+
+	if (chg_temp > 65000 || conn_temp > 45000) {
+		target = min(target, 30U);
+		fcc = min(fcc, 60U);
+	} else if (chg_temp > 58000 || conn_temp > 42000) {
+		target = min(target, 40U);
+		fcc = min(fcc, 80U);
 	}
 
 	if (fcc_out)
@@ -1898,6 +1949,12 @@ static int pipa_fg_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 		val->intval = 8840000;
 		return 0;
+	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
+		ret = pipa_fg_sample(fg, 0x09, 0x0a, 1, sample);
+		if (ret)
+			return ret;
+		val->intval = div_u64((u64)sample[0] * 8840000, 255);
+		return 0;
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
 		val->intval = 0;
 		return 0;
@@ -1922,6 +1979,7 @@ static enum power_supply_property pipa_fg_properties[] = {
 	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_TECHNOLOGY,
 };
@@ -2616,6 +2674,7 @@ static int pipa_fg_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, ret, "USB plugin IRQ unavailable\n");
 	device_init_wakeup(&pdev->dev, true);
 	enable_irq_wake(irq);
+	pipa_apply_stock_charger_defaults(fg);
 	pipa_apply_jeita_fv(fg);
 	queue_delayed_work(system_freezable_wq, &fg->work,
 			   msecs_to_jiffies(5000));
